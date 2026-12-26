@@ -4,6 +4,7 @@
 Outputs (repo root / assets):
   assets/banner.svg            README header, 1200x300
   assets/social-preview.png    1280x640, upload in Settings -> General -> Social preview
+  assets/social-preview.jpg    same image as JPEG (GitHub's uploader accepts JPEG when it chokes on PNG)
 
 Palette (same as hub / portal / Element): bg #151a17, panel #1d2420, line #303b34,
 text #e9eee9, muted #96a399, accent #59b79c, mark #1f6f5c / #e8b36a.
@@ -86,6 +87,7 @@ d.text((352, 280), "IntraNet", font=f_big, fill=TEXT, anchor="lm")
 d.text((356, 372), "one door \u00b7 every module \u00b7 one sign-in", font=f_tag, fill=MUTED, anchor="lm")
 d.text((358, 430), "github.com/RedStarAqua/intranet", font=f_url, fill=ACCENT, anchor="lm")
 img.save(OUT / "social-preview.png")
+img.save(OUT / "social-preview.jpg", quality=92, subsampling=0, optimize=True)
 
 print("wrote", OUT / "banner.svg", (OUT / "banner.svg").stat().st_size)
 print("wrote", OUT / "social-preview.png", (OUT / "social-preview.png").stat().st_size)
