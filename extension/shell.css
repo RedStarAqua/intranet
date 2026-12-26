@@ -27,3 +27,8 @@
   color: inherit; opacity: .7; font-size: 15px; line-height: 1; cursor: pointer;
 }
 .intranet-bar .ib-back:hover { opacity: 1; background: rgba(127,137,127,.14); }
+
+/* Actual Budget: the injected bar sits outside Actual's themed root, so `inherit`
+   falls back to the browser default (black). Follow Actual's own page-text token,
+   which is dark in Light and near-white in Dark. */
+html[data-ib-host="budget"] .intranet-bar { color: var(--color-pageText, #e2e8e2); }
