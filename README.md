@@ -1,0 +1,134 @@
+# IntraNet
+
+A self-hosted workspace hub for a small organisation: one door, a shell bar on every module,
+one sign-in.
+
+IntraNet is the glue layer. It does not replace your tools (a workspace app, a time tracker,
+a budget app, a chat server); it puts one door in front of them, gives them a shared navigation
+bar and a shared session, and stays out of the way.
+
+The examples use `mesh.internal` as the internal domain. Swap in your own.
+
+## Parts
+
+| path | what it is |
+|---|---|
+| `server.py` | the hub: serves the hub page, the module directory, status probes, the shared-session rail, the today line and the capture inbox |
+| `public/` | the hub page (`index.html`, `app.js`, `style.css`) and `shell.js` / `shell.css`, the bar that module pages include |
+| `extension/` | a tiny Chromium extension: injects the same bar (and a back button) into third-party apps we do not control, and applies the palette where the app exposes CSS tokens |
+| `branding/` | palette tokens, icons, `apply_element.py` (restyles Element Web), `make_assets.py` (renders the icon set and login background) |
+| `deploy/` | example systemd unit and Caddyfile |
+| `modules.example.json` | the module directory: copy to `modules.json` and edit |
+
+## How it fits together
+
+- **One door.** The hub lists every module with a live status dot. The list comes from
+  `modules.json` via `/api/modules`, the same file the shell bar and the status probe read.
+- **A shared bar.** `public/shell.js` is one `<script>` include. It draws the bar: back,
+  brand (links to the hub), the module links, the signed-in name. `shell.css` carries the look.
+- **A shared session.** `POST /api/sso/login` signs in through Huly's accounts RPC, then sets
+  an `intranet_sso` cookie on your internal domain. Any module can call `GET /api/sso/whoami`
+  with that cookie to learn who this is. The cookie is HttpOnly, Secure, SameSite=Lax.
+- **The today line.** `GET /api/today` aggregates overdue/due APs (from the AP Log module)
+  and tracked time (from SolidTime) for the signed-in person.
+- **Capture inbox.** `POST /api/capture` takes a one-line note under the session; notes can be
+  triaged into the AP Log with `POST /api/capture/ap`.
+
+## Configure
+
+Environment variables (all optional except the workspace):
+
+| var | default | meaning |
+|---|---|---|
+| `INTRANET_HUB_PORT` | `8900` | listen port (plain HTTP, put it behind a reverse proxy) |
+| `INTRANET_MODULES` | `./modules.json` | module directory file |
+| `INTRANET_SSO_DOMAIN` | `mesh.internal` | cookie domain and CORS suffix |
+| `INTRANET_HULY_URL` | `https://platform.mesh.internal` | Huly base URL |
+| `INTRANET_HULY_ACCOUNTS` | `<HULY_URL>/_accounts/` | Huly accounts RPC endpoint |
+| `INTRANET_HULY_WORKSPACE` | *(required)* | the workspace url from Huly, e.g. `your-workspace` |
+| `INTRANET_APLOG` | the `ap` module's href | base URL used to triage captures |
+| `INTRANET_TZ` | `Europe/Berlin` | timezone for the today line |
+| `INTRANET_SSO_STATE` | `./state/sso.json` | session store |
+| `INTRANET_CAPTURES` | `./state/captures.json` | capture inbox |
+
+Two optional files:
+
+- `caddy-root.crt` next to `server.py`: the internal CA the hub should trust when calling your
+  modules over HTTPS (without it, the system trust store is used).
+- `state/integrations.json` (chmod 600): `{"solidtime_token": "...", "solidtime_org": "...", "solidtime_member": "..."}`
+  for the SolidTime numbers on the today line.
+
+## Run
+
+```sh
+cp modules.example.json modules.json     # edit: names, descriptions, hrefs
+INTRANET_HULY_WORKSPACE=your-workspace python3 server.py
+```
+
+For a permanent install see `deploy/intranet-hub.service.example` and `deploy/Caddyfile.example`.
+The Caddyfile serves the hub and module hosts with Caddy's internal CA (`tls internal`); install
+the root certificate (`https://<hub>/intranet-root-ca.crt` is how we serve it) on your devices
+and the internal names work with no public DNS and no certificate transparency entries.
+
+## modules.json
+
+```json
+{
+  "groups": [
+    {
+      "title": "Your work",
+      "items": [
+        {"id": "ap", "name": "AP Log", "short": "AP", "desc": "Log and track action points",
+         "href": "https://home.mesh.internal/ap/", "icon": "/icons/ap.svg"}
+      ]
+    }
+  ]
+}
+```
+
+The `id`s `ap` and `time` are special: the today line and capture triage read their `href`s.
+
+## The shell bar on your own modules
+
+```html
+<script src="https://intranet.mesh.internal/shell.js" defer></script>
+```
+
+`shell.js` fetches `/api/modules` and `/api/sso/me` from the hub (CORS is allowed for hosts
+under the SSO domain), inserts the bar and marks the page with `data-ib-host="<host>"` so the
+CSS can fix layout per app.
+
+## The extension
+
+`extension/` is an unpacked Manifest V3 Chromium extension. Edit `manifest.json`'s `matches`
+and `bar.js`'s `HUB` for your domain, then load it into a dedicated Chromium profile:
+
+```sh
+chromium --app=https://intranet.mesh.internal/ \
+  --load-extension="$HOME/.local/share/intranet-bar-ext" \
+  --user-data-dir="$HOME/.config/chromium-intranet"
+```
+
+What it does on third-party hosts: adds a fixed 34px bar (back button works as a history
+step-back, hidden when there is no history), tightens `100vh` layout shells by the bar height,
+and repaints a few app tokens (Huly, Headplane/SolidTime, Element) to the IntraNet palette.
+
+## API
+
+| method | path | auth | what |
+|---|---|---|---|
+| GET | `/api/modules` | none | the module directory as JSON |
+| GET | `/api/status` | none | reachability probe per module id (cached 20s) |
+| GET | `/api/today` | session | overdue/due APs, tracked time, capture count |
+| POST | `/api/sso/login` | none | `{email, password, code?}` → sets the cookie |
+| POST | `/api/sso/logout` | session | clears the cookie |
+| GET | `/api/sso/me` | session | `{email, name, role}` |
+| GET | `/api/sso/whoami` | session | `{email, account, token, role, name}` for module servers |
+| GET | `/api/capture` | session | your captures |
+| POST | `/api/capture` | session | add one |
+| POST | `/api/capture/delete` | session | remove one of yours |
+| POST | `/api/capture/ap` | session | triage a capture into the AP Log |
+
+## License
+
+AGPL-3.0-or-later. See `LICENSE`.

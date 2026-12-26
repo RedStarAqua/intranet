@@ -1,0 +1,66 @@
+/* IntraNet — Element Web palette pass (2026-12-25)
+   Same palette as the portal and the hub: bg #151a17, panel #1d2420, line #303b34,
+   text #e9eee9, muted #96a399, accent #59b79c. Unlayered on purpose: unlayered rules beat
+   Element's @layer theme CSS without needing !important. */
+body.cpd-theme-dark {
+  --cpd-color-bg-canvas-default: #151a17;
+  --cpd-color-bg-canvas-default-level-1: #181e1a;
+  --cpd-color-bg-canvas-disabled: #1a211d;
+  --cpd-color-bg-subtle-primary: #1d2420;
+  --cpd-color-bg-subtle-secondary: #1d2420;
+  --cpd-color-bg-subtle-secondary-level-0: #151a17;
+  --cpd-color-bg-subtle-tertiary: #1a201c;
+
+  --cpd-color-bg-action-secondary-rest: #1d2420;
+  --cpd-color-bg-action-secondary-hovered: rgba(89, 183, 156, .10);
+  --cpd-color-bg-action-secondary-pressed: rgba(89, 183, 156, .16);
+  --cpd-color-bg-action-tertiary-rest: #151a17;
+  --cpd-color-bg-action-tertiary-hovered: #1d2420;
+  --cpd-color-bg-action-tertiary-selected: #1f2a24;
+
+  --cpd-color-bg-action-primary-rest: #59b79c;
+  --cpd-color-bg-action-primary-hovered: #6cc2a8;
+  --cpd-color-bg-action-primary-pressed: #4aa98f;
+  --cpd-color-bg-action-primary-disabled: #33443c;
+  --cpd-color-text-on-solid-primary: #0f1a15;
+  --cpd-color-icon-on-solid-primary: #0f1a15;
+
+  --cpd-color-bg-accent-rest: #59b79c;
+  --cpd-color-bg-accent-hovered: #6cc2a8;
+  --cpd-color-bg-accent-pressed: #4aa98f;
+  --cpd-color-bg-accent-selected: #1f2a24;
+  --cpd-color-bg-accent-subtle: #1d2a24;
+  --cpd-color-border-accent-primary: #59b79c;
+  --cpd-color-border-accent-subtle: #303b34;
+  --cpd-color-text-action-accent: #59b79c;
+  --cpd-color-text-action-success: #59b79c;
+  --cpd-color-text-success-primary: #59b79c;
+  --cpd-color-icon-accent-primary: #59b79c;
+  --cpd-color-icon-accent-tertiary: #59b79c;
+  --cpd-color-bg-success-rest: #59b79c;
+  --cpd-color-bg-success-hovered: #6cc2a8;
+  --cpd-color-bg-success-pressed: #4aa98f;
+  --cpd-color-bg-success-subtle: #1d2a24;
+  --cpd-color-border-success-subtle: #303b34;
+
+  --cpd-color-text-primary: #e9eee9;
+  --cpd-color-text-secondary: #96a399;
+  --cpd-color-text-action-primary: #e9eee9;
+
+  --cpd-color-icon-primary: #e9eee9;
+  --cpd-color-icon-secondary: #96a399;
+  --cpd-color-icon-tertiary: #6f7d73;
+  --cpd-color-icon-quaternary: #4b5a51;
+
+  --cpd-color-border-focused: #59b79c;
+  --cpd-color-border-interactive-primary: #303b34;
+  --cpd-color-border-interactive-secondary: #303b34;
+  --cpd-color-border-interactive-hovered: #59b79c;
+  --cpd-color-border-interactive-pressed: #6cc2a8;
+
+  --cpd-color-bg-badge-default: #1d2420;
+  --cpd-color-bg-badge-secondary: #26312b;
+  --cpd-color-bg-badge-accent: #1d2a24;
+  --cpd-color-text-badge-accent: #59b79c;
+  --cpd-color-bg-badge-primary: #e9eee9;
+}

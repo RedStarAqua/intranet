@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "IntraNet bar",
+  "version": "1.1.0",
+  "description": "Injects the IntraNet module bar (and a back button) into third-party IntraNet apps.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://platform.mesh.internal/*",
+        "https://time.mesh.internal/*",
+        "https://budget.mesh.internal/*",
+        "https://element.mesh.internal/*",
+        "https://admin.mesh.internal/*"
+      ],
+      "js": [
+        "bar.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "shell.css"
+      ],
+      "matches": [
+        "https://*.mesh.internal/*"
+      ]
+    }
+  ]
+}

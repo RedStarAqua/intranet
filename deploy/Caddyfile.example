@@ -1,0 +1,23 @@
+# Example Caddyfile for an internal (tailnet-only) IntraNet.
+# Caddy's internal CA signs the certificates; install its root on your devices.
+{
+    # optional: admin off
+}
+
+intranet.mesh.internal {
+    tls internal
+    reverse_proxy 127.0.0.1:8900
+}
+
+# A module host that is plain static files.
+home.mesh.internal {
+    tls internal
+    root * /srv/home
+    file_server
+}
+
+# A module app reverse-proxied on the same internal domain.
+# time.mesh.internal {
+#     tls internal
+#     reverse_proxy 127.0.0.1:8000
+# }

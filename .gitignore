@@ -1,0 +1,5 @@
+__pycache__/
+state/
+modules.json
+caddy-root.crt
+*.bak*

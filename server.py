@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+"""IntraNet Hub — the one door (static page, /api/status, shared-session SSO).
+
+Serves ./public, /api/status (module reachability dots) and the shared-session
+rail: /api/sso/login, /api/sso/logout, /api/sso/me, /api/sso/whoami.
+
+The session cookie `intranet_sso` is scoped to Domain=mesh.internal so every
+module host reads it. Huly is the IdP: the cookie maps to a server-side session
+holding the Huly workspace token for the signed-in person; module UIs call
+whoami with the cookie to accept the session, then fall back to own login.
+"""
+import json
+import os
+import secrets
+import ssl
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WEB = os.path.join(HERE, "public")
+CA = os.path.join(HERE, "caddy-root.crt")
+PORT = int(os.environ.get("INTRANET_HUB_PORT", "8900"))
+MODULES_FILE = os.environ.get("INTRANET_MODULES", os.path.join(HERE, "modules.json"))
+INTEGRATIONS = os.path.join(HERE, "state", "integrations.json")
+TZ = ZoneInfo(os.environ.get("INTRANET_TZ", "Europe/Berlin"))
+CAPTURES_FILE = os.environ.get("INTRANET_CAPTURES", os.path.join(HERE, "state", "captures.json"))
+APLOG_BASE = os.environ.get("INTRANET_APLOG", "")
+
+# --- shared session (rail 3) -------------------------------------------------
+SSO_COOKIE = "intranet_sso"
+SSO_DOMAIN = os.environ.get("INTRANET_SSO_DOMAIN", "mesh.internal")
+SSO_TTL = 14 * 24 * 3600
+SSO_STATE = os.environ.get("INTRANET_SSO_STATE", os.path.join(HERE, "state", "sso.json"))
+HULY_URL = os.environ.get("INTRANET_HULY_URL", "https://platform.mesh.internal")
+HULY_ACCOUNTS = os.environ.get("INTRANET_HULY_ACCOUNTS", HULY_URL.rstrip("/") + "/_accounts/")
+HULY_WORKSPACE = os.environ.get("INTRANET_HULY_WORKSPACE", "")
+
+_sso_lock = threading.Lock()
+
+
+def _load_sessions():
+    try:
+        with open(SSO_STATE) as f:
+            data = json.load(f)
+    except Exception:
+        return {}
+    now = time.time()
+    return {k: v for k, v in data.items() if isinstance(v, dict) and v.get("expires", 0) > now}
+
+
+_sessions = _load_sessions()
+
+
+def _save_sessions():
+    os.makedirs(os.path.dirname(SSO_STATE), exist_ok=True)
+    tmp = SSO_STATE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(_sessions, f)
+    os.replace(tmp, SSO_STATE)
+
+
+class HulyError(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+HULY_CTX = ssl.create_default_context()
+try:
+    if os.path.exists(CA):
+        HULY_CTX.load_verify_locations(cafile=CA)
+except Exception:
+    pass
+
+
+def huly_rpc(method, params, token=None):
+    body = json.dumps({"id": 1, "method": method, "params": params}).encode()
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = Request(HULY_ACCOUNTS, data=body, headers=headers)
+    try:
+        with urlopen(req, timeout=20, context=HULY_CTX) as r:
+            data = json.loads(r.read().decode())
+    except HTTPError as e:
+        raise HulyError("http:%s" % e.code)
+    except Exception as e:
+        raise HulyError("unreachable: %s" % type(e).__name__)
+    if data.get("error"):
+        raise HulyError(data["error"].get("code", "unknown"))
+    return data.get("result")
+
+
+def huly_login(email, password, code=None):
+    if not HULY_WORKSPACE:
+        raise HulyError("not_configured: set INTRANET_HULY_WORKSPACE")
+    li = huly_rpc("login", {"email": email, "password": password})
+    if li.get("tfaRequired"):
+        if not code:
+            return {"tfaRequired": True}
+        li = huly_rpc("verify2fa", {"code": code}, token=li.get("token"))
+    ws = huly_rpc(
+        "selectWorkspace",
+        {"workspaceUrl": HULY_WORKSPACE, "kind": "external", "externalRegions": []},
+        token=li.get("token"),
+    )
+    return {
+        "email": email,
+        "name": li.get("name") or ws.get("name") or "",
+        "account": ws.get("account") or li.get("account") or "",
+        "token": ws.get("token") or "",
+        "role": ws.get("role") or "",
+    }
+
+
+# --- service reachability ----------------------------------------------------
+
+def _load_modules():
+    try:
+        with open(MODULES_FILE) as f:
+            return json.load(f)
+    except Exception:
+        return {"groups": []}
+
+
+MODULES = _load_modules()
+# id -> href, straight from modules.json: the same file the tiles and the shell bar read
+SERVICES = {
+    m["id"]: m["href"]
+    for g in MODULES.get("groups", [])
+    for m in g.get("items", [])
+    if m.get("id") and m.get("href")
+}
+if not APLOG_BASE:
+    APLOG_BASE = SERVICES.get("ap", "").rstrip("/")
+
+CTX = ssl.create_default_context()
+try:
+    if os.path.exists(CA):
+        CTX.load_verify_locations(cafile=CA)
+except Exception:
+    pass
+CACHE_TTL = 20
+_cache = {"at": 0.0, "data": None}
+
+
+def probe(url):
+    try:
+        req = Request(url, headers={"User-Agent": "intranet-hub-status/1"})
+        with urlopen(req, timeout=4, context=CTX) as r:
+            return r.status < 500
+    except HTTPError as e:
+        return e.code < 500
+    except Exception:
+        return False
+
+
+def status():
+    now = time.time()
+    if _cache["data"] is not None and now - _cache["at"] < CACHE_TTL:
+        return _cache["data"]
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        result = dict(zip(SERVICES, ex.map(probe, SERVICES.values())))
+    data = {"checked": int(now), "services": result}
+    _cache.update(at=now, data=data)
+    return data
+
+
+def fmt_dur(secs):
+    secs = int(secs or 0)
+    h, m = divmod(secs // 60, 60)
+    return ("%dh %02dm" % (h, m)) if h else ("%dm" % m)
+
+
+def _get_json(url, headers=None, timeout=8):
+    req = Request(url, headers=headers or {})
+    with urlopen(req, timeout=timeout, context=CTX) as r:
+        return json.loads(r.read().decode())
+
+
+def _integrations():
+    try:
+        with open(INTEGRATIONS) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def today_data(sid):
+    """Rail 4 — the today line: live numbers from the modules, under the shared session."""
+    now = datetime.now(TZ)
+    now_ms = int(time.time() * 1000)
+    start_utc = (
+        now.replace(hour=0, minute=0, second=0, microsecond=0)
+        .astimezone(timezone.utc)
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    out = {"signedIn": True, "date": now.strftime("%Y-%m-%d"), "now": now_ms}
+
+    # AP Log — open APs overdue / due today (same rule as the AP Log UI: dueDate < now = overdue)
+    try:
+        st = _get_json(
+            SERVICES.get("ap", "") + "api/state",
+            {"Cookie": "%s=%s" % (SSO_COOKIE, sid), "Accept": "application/json"},
+            timeout=12,
+        )
+        overdue = due_today = open_ = 0
+        for i in st.get("issues") or []:
+            if i.get("isDone"):
+                continue
+            open_ += 1
+            due = i.get("dueDate")
+            if not due:
+                continue
+            if due < now_ms:
+                overdue += 1
+            elif datetime.fromtimestamp(due / 1000, TZ).date() == now.date():
+                due_today += 1
+        out["ap"] = {
+            "overdue": overdue,
+            "dueToday": due_today,
+            "open": open_,
+            "projects": [
+                {"id": p.get("identifier"), "name": p.get("name")}
+                for p in (st.get("projects") or [])
+                if p.get("identifier") and not p.get("private")
+            ],
+        }
+    except Exception as e:
+        out["ap"] = None
+        out["apError"] = type(e).__name__
+
+    # SolidTime — seconds tracked today + the running entry (read-only API token in state/integrations.json)
+    integ = _integrations()
+    tok = integ.get("solidtime_token")
+    org = integ.get("solidtime_org")
+    mem = integ.get("solidtime_member")
+    if tok and org:
+        h = {"Authorization": "Bearer " + tok, "Accept": "application/json"}
+        base = SERVICES.get("time", "") + "api/v1"
+        try:
+            url = "%s/organizations/%s/time-entries?start=%s" % (base, org, quote(start_utc))
+            if mem:
+                url += "&member_id=" + quote(mem)
+            data = _get_json(url, h, timeout=12)
+            secs = 0
+            for e in data.get("data") or []:
+                if e.get("type") == "break":
+                    continue
+                secs += int(e.get("duration") or 0)
+            out["time"] = {"seconds": secs, "label": fmt_dur(secs), "active": None}
+            try:
+                a = _get_json(base + "/users/me/time-entries/active", h, timeout=8)
+                te = a.get("data") if isinstance(a.get("data"), dict) else a
+                out["time"]["active"] = {
+                    "description": (te or {}).get("description") or "",
+                    "start": (te or {}).get("start"),
+                }
+            except Exception:
+                pass
+        except Exception as e:
+            out["time"] = None
+            out["timeError"] = type(e).__name__
+    else:
+        out["time"] = None
+    return out
+
+_cap_lock = threading.Lock()
+
+
+def _load_captures():
+    try:
+        with open(CAPTURES_FILE) as f:
+            return json.load(f)
+    except Exception:
+        return {"items": []}
+
+
+def _save_captures(data):
+    os.makedirs(os.path.dirname(CAPTURES_FILE), exist_ok=True)
+    tmp = CAPTURES_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, CAPTURES_FILE)
+
+
+def capture_list(email):
+    with _cap_lock:
+        items = _load_captures().get("items", [])
+    out = [i for i in items if isinstance(i, dict) and i.get("by") == email]
+    out.sort(key=lambda i: i.get("at", 0), reverse=True)
+    return out
+
+
+def _post_json(url, obj, headers=None, timeout=15):
+    data = json.dumps(obj).encode()
+    h = {"Content-Type": "application/json", "Accept": "application/json"}
+    h.update(headers or {})
+    req = Request(url, data=data, headers=h)
+    with urlopen(req, timeout=timeout, context=CTX) as r:
+        return json.loads(r.read().decode())
+
+
+def capture_to_ap(sid, email, cid, project):
+    """Triage one capture into an AP: POST the AP Log's own /api/create as the signed-in user."""
+    with _cap_lock:
+        data = _load_captures()
+        item = next((i for i in data.get("items", []) if i.get("id") == cid and i.get("by") == email), None)
+    if not item:
+        return None, "capture not found"
+    if item.get("status") != "new":
+        return None, "already triaged"
+    project = str(project or "").strip().upper()
+    if not project:
+        return None, "pick a project"
+    title = (item.get("text") or "").strip().splitlines()[0][:200]
+    body = {"title": title, "project": project, "text": item.get("text") or ""}
+    try:
+        res = _post_json(APLOG_BASE + "/api/create", body, {"Cookie": "%s=%s" % (SSO_COOKIE, sid)}, timeout=30)
+    except HTTPError as e:
+        msg = ""
+        try:
+            msg = json.loads(e.read().decode()).get("error") or ""
+        except Exception:
+            pass
+        return None, msg or ("AP Log error %s" % e.code)
+    except Exception as e:
+        return None, "AP Log unreachable (%s)" % type(e).__name__
+    issue = (res or {}).get("issue") or {}
+    ident = issue.get("identifier") or ""
+    with _cap_lock:
+        data = _load_captures()
+        for i in data.get("items", []):
+            if i.get("id") == cid:
+                i["status"] = "triaged"
+                i["identifier"] = ident
+                i["project"] = project
+                i["triagedAt"] = int(time.time())
+        _save_captures(data)
+    return {"identifier": ident, "title": issue.get("title") or title}, None
+
+
+def _cookie(req, name):
+    raw = req.headers.get("Cookie", "")
+    for part in raw.split(";"):
+        if "=" not in part:
+            continue
+        k, v = part.split("=", 1)
+        if k.strip() == name:
+            return v.strip()
+    return None
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=WEB, **kw)
+
+    def _cors(self):
+        """Echo the Origin for our own mesh hosts — module pages call /api/sso/me cross-origin."""
+        origin = self.headers.get("Origin") or ""
+        host = origin.split("://", 1)[-1].split("/", 1)[0].split(":")[0].lower()
+        if host == SSO_DOMAIN or host.endswith("." + SSO_DOMAIN):
+            return {
+                "Access-Control-Allow-Origin": origin,
+                "Access-Control-Allow-Credentials": "true",
+                "Vary": "Origin",
+            }
+        return {}
+
+    def end_headers(self):
+        """CORS on every response (static files too) so cross-origin module pages can fetch
+        shell.css/js from the hub."""
+        if not getattr(self, "_cors_sent", False):
+            c = self._cors()
+            if c:
+                self.send_header("Access-Control-Allow-Origin", c["Access-Control-Allow-Origin"])
+                self.send_header("Vary", "Origin")
+                if c.get("Access-Control-Allow-Credentials"):
+                    self.send_header("Access-Control-Allow-Credentials", "true")
+        super().end_headers()
+
+    def _json(self, code, obj, headers=None):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        merged = dict(self._cors())
+        merged.update(headers or {})
+        for k, v in merged.items():
+            self.send_header(k, v)
+        self._cors_sent = True
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _body(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0 or n > 100000:
+            return {}
+        try:
+            return json.loads(self.rfile.read(n).decode() or "{}")
+        except Exception:
+            return {}
+
+    def _session(self):
+        sid = _cookie(self, SSO_COOKIE)
+        if not sid:
+            return None, None
+        s = _sessions.get(sid)
+        if not s:
+            return None, None
+        now = time.time()
+        if s.get("expires", 0) <= now:
+            with _sso_lock:
+                _sessions.pop(sid, None)
+                _save_sessions()
+            return None, None
+        s["lastUsed"] = int(now)
+        return sid, s
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        if path == "/api/sso/login":
+            b = self._body()
+            email = str(b.get("email") or "").strip()
+            password = str(b.get("password") or "")
+            code = str(b.get("code") or "").strip() or None
+            if not email or not password:
+                return self._json(400, {"ok": False, "error": "Email and password are required."})
+            try:
+                r = huly_login(email, password, code)
+            except HulyError as e:
+                code_ = e.code or ""
+                if "AccountNotFound" in code_ or "Password" in code_ or "Unauthorized" in code_:
+                    return self._json(401, {"ok": False, "error": "Sign-in failed — check your email and password."})
+                if "EmailNotConfirmed" in code_:
+                    return self._json(401, {"ok": False, "error": "This email is not confirmed yet."})
+                if "Forbidden" in code_:
+                    return self._json(403, {"ok": False, "error": "This account is not in the workspace yet."})
+                return self._json(502, {"ok": False, "error": "Sign-in service unavailable (%s)." % code_})
+            if r.get("tfaRequired"):
+                return self._json(200, {"ok": False, "tfaRequired": True})
+            sid = secrets.token_hex(32)
+            now = int(time.time())
+            rec = {
+                "email": r["email"],
+                "name": r.get("name") or "",
+                "account": r["account"],
+                "token": r["token"],
+                "role": r["role"],
+                "created": now,
+                "lastUsed": now,
+                "expires": now + SSO_TTL,
+            }
+            with _sso_lock:
+                _sessions[sid] = rec
+                _save_sessions()
+            cookie = (
+                "%s=%s; Domain=%s; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=%d"
+                % (SSO_COOKIE, sid, SSO_DOMAIN, SSO_TTL)
+            )
+            return self._json(
+                200,
+                {"ok": True, "email": rec["email"], "name": rec["name"], "role": rec["role"]},
+                {"Set-Cookie": cookie},
+            )
+        if path == "/api/sso/logout":
+            sid = _cookie(self, SSO_COOKIE)
+            if sid:
+                with _sso_lock:
+                    _sessions.pop(sid, None)
+                    _save_sessions()
+            cookie = "%s=; Domain=%s; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" % (SSO_COOKIE, SSO_DOMAIN)
+            return self._json(200, {"ok": True}, {"Set-Cookie": cookie})
+        if path == "/api/capture":
+            sid, s = self._session()
+            if not s:
+                return self._json(401, {"ok": False, "error": "Sign in first."})
+            b = self._body()
+            text = str(b.get("text") or "").strip()[:2000]
+            if not text:
+                return self._json(400, {"ok": False, "error": "Nothing to capture."})
+            item = {"id": secrets.token_hex(6), "by": s.get("email"), "text": text, "at": int(time.time()), "status": "new"}
+            with _cap_lock:
+                data = _load_captures()
+                data.setdefault("items", []).append(item)
+                _save_captures(data)
+            return self._json(200, {"ok": True, "item": item})
+        if path == "/api/capture/delete":
+            _, s = self._session()
+            if not s:
+                return self._json(401, {"ok": False, "error": "Sign in first."})
+            cid = str(self._body().get("id") or "")
+            with _cap_lock:
+                data = _load_captures()
+                before = len(data.get("items", []))
+                data["items"] = [i for i in data.get("items", []) if not (i.get("id") == cid and i.get("by") == s.get("email"))]
+                removed = before - len(data["items"])
+                _save_captures(data)
+            return self._json(200, {"ok": removed > 0, "removed": removed})
+        if path == "/api/capture/ap":
+            sid, s = self._session()
+            if not s:
+                return self._json(401, {"ok": False, "error": "Sign in first."})
+            b = self._body()
+            res, err = capture_to_ap(sid, s.get("email"), str(b.get("id") or ""), b.get("project"))
+            if err:
+                return self._json(400, {"ok": False, "error": err})
+            return self._json(200, {"ok": True, "identifier": res.get("identifier"), "title": res.get("title")})
+        return self._json(404, {"error": "not found"})
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/api/status":
+            return self._json(200, status())
+        if path == "/api/modules":
+            try:
+                with open(MODULES_FILE) as f:
+                    return self._json(200, json.load(f))
+            except Exception:
+                return self._json(500, {"error": "modules list missing"})
+        if path == "/api/today":
+            sid, s = self._session()
+            if not s:
+                return self._json(200, {"signedIn": False})
+            out = today_data(sid)
+            out["captures"] = sum(1 for i in capture_list(s.get("email")) if i.get("status") == "new")
+            return self._json(200, out)
+        if path == "/api/capture":
+            _, s = self._session()
+            if not s:
+                return self._json(401, {"ok": False, "error": "Sign in first."})
+            return self._json(200, {"items": capture_list(s.get("email"))})
+        if path == "/api/sso/me":
+            _, s = self._session()
+            if not s:
+                return self._json(401, {"signedIn": False})
+            return self._json(200, {"signedIn": True, "email": s.get("email"), "name": s.get("name"), "role": s.get("role")})
+        if path == "/api/sso/whoami":
+            _, s = self._session()
+            if not s:
+                return self._json(401, {"error": "no session"})
+            return self._json(200, {"email": s.get("email"), "account": s.get("account"), "token": s.get("token"), "role": s.get("role"), "name": s.get("name")})
+        return super().do_GET()
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

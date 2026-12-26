@@ -1,0 +1,30 @@
+{
+  "default_server_config": {
+    "m.homeserver": {
+      "base_url": "https://chat.mesh.internal",
+      "server_name": "mesh.internal"
+    }
+  },
+  "brand": "IntraNet Chat",
+  "default_theme": "dark",
+  "disable_custom_urls": true,
+  "disable_guests": true,
+  "disable_3pid_login": true,
+  "show_labs_settings": false,
+  "room_directory": {
+    "servers": [
+      "mesh.internal"
+    ]
+  },
+  "branding": {
+    "welcome_background_url": "https://element.mesh.internal/branding/welcome-bg.jpg",
+    "auth_header_logo_url": "https://element.mesh.internal/branding/logo.svg",
+    "logo_link_url": "https://intranet.mesh.internal/",
+    "auth_footer_links": [
+      {
+        "text": "IntraNet hub",
+        "url": "https://intranet.mesh.internal/"
+      }
+    ]
+  }
+}

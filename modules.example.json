@@ -1,0 +1,112 @@
+{
+  "groups": [
+    {
+      "title": "Your work",
+      "items": [
+        {
+          "id": "ap",
+          "name": "AP Log",
+          "short": "AP",
+          "desc": "Log and track action points",
+          "href": "https://home.mesh.internal/ap/",
+          "icon": "/icons/ap.svg"
+        },
+        {
+          "id": "activities",
+          "name": "Activity Log",
+          "short": "Activity",
+          "desc": "Event evaluations",
+          "href": "https://home.mesh.internal/activities/",
+          "icon": "/icons/activities.svg"
+        },
+        {
+          "id": "meetings",
+          "name": "Meetings & Decisions",
+          "short": "Meetings",
+          "desc": "Meeting notes and decisions",
+          "href": "https://home.mesh.internal/meetings/",
+          "icon": "/icons/meetings.svg"
+        },
+        {
+          "id": "time",
+          "name": "Time",
+          "short": "Time",
+          "desc": "SolidTime \u2014 time tracking",
+          "href": "https://time.mesh.internal/",
+          "icon": "/icons/time.svg"
+        }
+      ]
+    },
+    {
+      "title": "Organization",
+      "items": [
+        {
+          "id": "organogram",
+          "name": "Organogram",
+          "short": "Organogram",
+          "desc": "Org chart and placement",
+          "href": "https://home.mesh.internal/organogram/",
+          "icon": "/icons/organogram.svg"
+        },
+        {
+          "id": "platform",
+          "name": "Platform",
+          "short": "Platform",
+          "desc": "Huly \u2014 records and workspaces",
+          "href": "https://platform.mesh.internal/",
+          "icon": "/icons/platform.svg"
+        },
+        {
+          "id": "library",
+          "name": "Library",
+          "short": "Library",
+          "desc": "Shared library",
+          "href": "https://library.mesh.internal/",
+          "icon": "/icons/library.svg"
+        },
+        {
+          "id": "admin",
+          "name": "Admin",
+          "short": "Admin",
+          "desc": "Headscale \u2014 tailnet admin (Headplane)",
+          "href": "https://admin.mesh.internal/admin",
+          "icon": "/icons/admin.svg"
+        }
+      ]
+    },
+    {
+      "title": "Money",
+      "items": [
+        {
+          "id": "expenses",
+          "name": "Expense Log",
+          "short": "Expenses",
+          "desc": "Log expenses",
+          "href": "https://home.mesh.internal/expenses/",
+          "icon": "/icons/expenses.svg"
+        },
+        {
+          "id": "budget",
+          "name": "Budget",
+          "short": "Budget",
+          "desc": "Actual Budget \u2014 budgeting",
+          "href": "https://budget.mesh.internal/",
+          "icon": "/icons/budget.svg"
+        }
+      ]
+    },
+    {
+      "title": "Talk",
+      "items": [
+        {
+          "id": "chat",
+          "name": "Chat",
+          "short": "Chat",
+          "desc": "Matrix \u2014 Element",
+          "href": "https://element.mesh.internal/",
+          "icon": "/icons/chat.svg"
+        }
+      ]
+    }
+  ]
+}

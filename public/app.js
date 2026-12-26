@@ -1,0 +1,308 @@
+/* IntraNet Hub — the door. Module list comes from /api/modules (modules.json — same source as the shell bar). */
+const groupsEl = document.getElementById('groups');
+const emptyEl = document.getElementById('empty');
+const qEl = document.getElementById('q');
+const statusEl = document.getElementById('statusline');
+const cards = [];
+let todayData = null;
+let captureItems = [];
+
+function hrefOf(id) {
+  const card = cards.find(c => c.dataset.id === id);
+  return card ? card.href : '#';
+}
+
+function buildTiles(groups) {
+  for (const g of groups) {
+    const sec = document.createElement('section');
+    sec.className = 'group';
+    sec.dataset.group = g.title;
+    const h = document.createElement('h2');
+    h.textContent = g.title;
+    sec.appendChild(h);
+    const grid = document.createElement('div');
+    grid.className = 'grid';
+    for (const m of g.items) {
+      const a = document.createElement('a');
+      a.className = 'card';
+      a.href = m.href;
+      a.dataset.id = m.id;
+      a.dataset.search = (m.name + ' ' + (m.desc || '') + ' ' + g.title + ' ' + m.id).toLowerCase();
+      a.innerHTML = '<img src="' + m.icon + '" alt="" width="30" height="30" loading="lazy">' +
+        '<span><span class="name"></span><span class="desc"></span></span>' +
+        '<span class="dot" data-id="' + m.id + '" title="status unknown"></span>';
+      a.querySelector('.name').textContent = m.name;
+      a.querySelector('.desc').textContent = m.desc || '';
+      grid.appendChild(a);
+      cards.push(a);
+    }
+    sec.appendChild(grid);
+    groupsEl.appendChild(sec);
+  }
+}
+
+/* --- search / filter --- */
+function applyFilter() {
+  const q = qEl.value.trim().toLowerCase();
+  let shown = 0;
+  for (const c of cards) {
+    const hit = !q || c.dataset.search.includes(q);
+    c.style.display = hit ? '' : 'none';
+    if (hit) shown++;
+  }
+  for (const sec of groupsEl.querySelectorAll('.group')) {
+    const any = [...sec.querySelectorAll('.card')].some(c => c.style.display !== 'none');
+    sec.style.display = any ? '' : 'none';
+  }
+  emptyEl.hidden = shown > 0;
+}
+
+qEl.addEventListener('input', applyFilter);
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); qEl.focus(); qEl.select(); return; }
+  if (e.key === 'Escape' && document.activeElement === qEl) { qEl.value = ''; applyFilter(); qEl.blur(); return; }
+  if (e.key === 'Enter' && document.activeElement === qEl) {
+    const first = cards.find(c => c.style.display !== 'none');
+    if (first) window.location.href = first.href;
+  }
+  if (e.key === '/' && document.activeElement !== qEl && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault(); qEl.focus();
+  }
+  if (e.key === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const tag = ((document.activeElement && document.activeElement.tagName) || '').toLowerCase();
+    if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+      const ci = document.getElementById('capture-input');
+      const cap = document.getElementById('capture');
+      if (ci && cap && !cap.hidden) { e.preventDefault(); ci.focus(); }
+    }
+  }
+});
+if (/mac|iphone|ipad/i.test(navigator.platform || '')) document.getElementById('kbd').textContent = '\u2318 K';
+
+/* --- live status dots --- */
+async function loadStatus() {
+  try {
+    const r = await fetch('/api/status', { cache: 'no-store' });
+    const data = await r.json();
+    const svc = data.services || {};
+    let up = 0, total = 0;
+    for (const [id, ok] of Object.entries(svc)) {
+      total++; if (ok) up++;
+      const d = document.querySelector('.dot[data-id="' + id + '"]');
+      if (d) { d.classList.toggle('up', !!ok); d.classList.toggle('down', !ok); d.title = ok ? 'reachable' : 'unreachable'; }
+    }
+    statusEl.textContent = up + ' of ' + total + ' modules reachable';
+  } catch (e) {
+    statusEl.textContent = 'status unavailable';
+  }
+}
+
+/* --- the today line (rail 4): live numbers under the shared session --- */
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function loadToday() {
+  const el = document.getElementById('today');
+  if (!el) return;
+  try {
+    const r = await fetch('/api/today', { cache: 'no-store' });
+    const d = await r.json();
+    if (!d.signedIn) { el.hidden = true; return; }
+    todayData = d;
+    const parts = [];
+    if (d.ap) {
+      if (d.ap.overdue) parts.push('<a class="warn" href="' + hrefOf('ap') + '">' + d.ap.overdue + ' overdue</a>');
+      if (d.ap.dueToday) parts.push('<a href="' + hrefOf('ap') + '">' + d.ap.dueToday + ' due today</a>');
+      if (!d.ap.overdue && !d.ap.dueToday) parts.push('<a href="' + hrefOf('ap') + '">' + d.ap.open + ' open APs</a>');
+    }
+    if (d.time) {
+      let t = '<a href="' + hrefOf('time') + '">' + (d.time.seconds ? d.time.label + ' tracked' : 'nothing tracked') + ' today</a>';
+      if (d.time.active) t += ' <span class="rec">&#9679; recording' + (d.time.active.description ? ': ' + escapeHtml(d.time.active.description) : '') + '</span>';
+      parts.push(t);
+    }
+    if (d.captures) parts.push('<a href="#capture">' + d.captures + ' captured</a>');
+    if (!parts.length) { el.hidden = true; return; }
+    el.innerHTML = '<span class="tlabel">Today</span>' + parts.join('<span class="tsep">&middot;</span>');
+    el.hidden = false;
+  } catch (e) {
+    el.hidden = true;
+  }
+}
+
+/* --- capture box (rail 4): one inbox, triage later --- */
+function captureMsg(text, ok) {
+  const m = document.getElementById('capture-msg');
+  if (!m) return;
+  m.textContent = text;
+  m.className = 'cmsg' + (ok ? ' ok' : (text ? ' err' : ''));
+  clearTimeout(captureMsg._t);
+  if (text) captureMsg._t = setTimeout(() => { m.textContent = ''; m.className = 'cmsg'; }, 6000);
+}
+
+function fmtAge(ts) {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+  return new Date(ts * 1000).toLocaleDateString();
+}
+
+function renderCaptures() {
+  const ul = document.getElementById('capture-list');
+  if (!ul) return;
+  ul.innerHTML = '';
+  const fresh = captureItems.filter(i => i.status === 'new').slice(0, 8);
+  ul.hidden = fresh.length === 0;
+  const projects = (todayData && todayData.ap && todayData.ap.projects) || [];
+  for (const it of fresh) {
+    const li = document.createElement('li');
+    const t = document.createElement('span'); t.className = 'ctext'; t.textContent = it.text;
+    const age = document.createElement('span'); age.className = 'cage'; age.textContent = fmtAge(it.at);
+    const sel = document.createElement('select'); sel.className = 'cproj'; sel.title = 'Which commission project to log this AP in';
+    const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'project...'; sel.appendChild(ph);
+    for (const p of projects) {
+      const o = document.createElement('option'); o.value = p.id; o.textContent = p.id; o.title = p.name; sel.appendChild(o);
+    }
+    const ap = document.createElement('button'); ap.type = 'button'; ap.className = 'cbtn'; ap.textContent = '\u2192 AP';
+    ap.addEventListener('click', async () => {
+      if (!sel.value) { sel.focus(); return; }
+      ap.disabled = true;
+      try {
+        const r = await fetch('/api/capture/ap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: it.id, project: sel.value }) });
+        const d = await r.json();
+        if (d.ok) { captureItems = captureItems.filter(x => x.id !== it.id); renderCaptures(); captureMsg('Logged as ' + d.identifier, true); loadToday(); }
+        else { captureMsg(d.error || 'AP Log refused it', false); ap.disabled = false; }
+      } catch (e) { captureMsg('hub unreachable', false); ap.disabled = false; }
+    });
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'cbtn cdel'; del.textContent = '\u00d7'; del.title = 'Delete';
+    del.addEventListener('click', async () => {
+      await fetch('/api/capture/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: it.id }) });
+      captureItems = captureItems.filter(x => x.id !== it.id);
+      renderCaptures();
+      loadToday();
+    });
+    li.append(t, age, sel, ap, del);
+    ul.appendChild(li);
+  }
+}
+
+async function loadCaptures() {
+  const sec = document.getElementById('capture');
+  if (!sec) return;
+  try {
+    const r = await fetch('/api/capture', { cache: 'no-store' });
+    if (!r.ok) { sec.hidden = true; return; }
+    const d = await r.json();
+    captureItems = d.items || [];
+    sec.hidden = false;
+    renderCaptures();
+  } catch (e) { sec.hidden = true; }
+}
+
+document.getElementById('capture-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const inp = document.getElementById('capture-input');
+  const text = inp.value.trim();
+  if (!text) return;
+  try {
+    const r = await fetch('/api/capture', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const d = await r.json();
+    if (d.ok) { captureItems.unshift(d.item); inp.value = ''; renderCaptures(); captureMsg('Captured', true); loadToday(); }
+    else captureMsg(d.error || 'not captured', false);
+  } catch (e) { captureMsg('hub unreachable', false); }
+});
+
+(async () => {
+  try {
+    const r = await fetch('/api/modules', { cache: 'no-store' });
+    if (r.ok) buildTiles((await r.json()).groups || []);
+  } catch (e) {}
+  applyFilter();
+  loadStatus();
+  await loadToday();
+  await loadCaptures();
+  const shared = new URLSearchParams(location.search).get('text');
+  if (shared) {
+    const ci = document.getElementById('capture-input');
+    ci.value = shared;
+    const cap = document.getElementById('capture');
+    if (cap && !cap.hidden) ci.focus();
+  }
+})();
+
+/* --- shared session (rail 3): one sign-in, Huly as IdP --- */
+(function () {
+  const meEl = document.getElementById('me');
+  const dlg = document.getElementById('signin');
+  const form = document.getElementById('signin-form');
+  const errEl = document.getElementById('li-err');
+  const codeRow = document.getElementById('li-code-row');
+  const goBtn = document.getElementById('li-go');
+
+  async function render() {
+    try {
+      const r = await fetch('/api/sso/me', { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        meEl.innerHTML = '';
+        const who = document.createElement('span');
+        who.className = 'who';
+        who.textContent = (d.name || d.email) + (d.role ? ' · ' + d.role.toLowerCase() : '');
+        who.title = d.email;
+        const out = document.createElement('button');
+        out.type = 'button';
+        out.className = 'linkish';
+        out.textContent = 'Sign out';
+        out.addEventListener('click', async () => {
+          await fetch('/api/sso/logout', { method: 'POST' });
+          location.reload();
+        });
+        meEl.append(who, out);
+        return;
+      }
+    } catch (e) {}
+    meEl.innerHTML = '';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'linkish';
+    btn.textContent = 'Sign in';
+    btn.addEventListener('click', () => {
+      errEl.hidden = true; codeRow.hidden = true;
+      dlg.showModal();
+      document.getElementById('li-email').focus();
+    });
+    meEl.appendChild(btn);
+  }
+
+  document.getElementById('li-cancel').addEventListener('click', () => dlg.close());
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    errEl.hidden = true;
+    goBtn.disabled = true;
+    try {
+      const body = {
+        email: document.getElementById('li-email').value.trim(),
+        password: document.getElementById('li-pass').value,
+        code: document.getElementById('li-code').value.trim() || undefined
+      };
+      const r = await fetch('/api/sso/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      const d = await r.json().catch(() => ({}));
+      if (d.tfaRequired) { codeRow.hidden = false; document.getElementById('li-code').focus(); return; }
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Sign-in failed.');
+      dlg.close();
+      await render();
+      await loadToday();
+      await loadCaptures();
+    } catch (e) {
+      errEl.textContent = e.message || String(e);
+      errEl.hidden = false;
+    } finally {
+      goBtn.disabled = false;
+    }
+  });
+  render();
+})();

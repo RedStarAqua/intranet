@@ -1,0 +1,29 @@
+/* IntraNet shell — the shared module bar (rail 2).
+   Theme-neutral: inherits the page's text colour and works on the light and the dark module skins. */
+.intranet-bar {
+  display: flex; align-items: center; gap: 2px;
+  padding: 5px 12px;
+  font: 600 12.5px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  letter-spacing: .01em;
+  border-bottom: 1px solid rgba(125, 135, 127, .28);
+  overflow-x: auto; white-space: nowrap; scrollbar-width: none;
+  background: transparent; color: inherit;
+}
+.intranet-bar::-webkit-scrollbar { display: none; }
+.intranet-bar a { color: inherit; opacity: .68; text-decoration: none; padding: 6px 9px; border-radius: 7px; flex: 0 0 auto; }
+.intranet-bar a:hover { opacity: 1; background: rgba(127, 137, 127, .14); }
+.intranet-bar a.active { opacity: 1; background: rgba(89, 183, 156, .16); box-shadow: inset 0 -2px 0 #59b79c; }
+.intranet-bar .ib-brand { font-weight: 800; opacity: .95; letter-spacing: .02em; margin-right: 4px; }
+.intranet-bar .ib-items { display: flex; align-items: center; gap: 2px; }
+.intranet-bar .ib-sep { width: 1px; height: 14px; background: rgba(127, 137, 127, .3); margin: 0 6px; flex: 0 0 1px; }
+.intranet-bar .ib-me { margin-left: auto; padding-left: 12px; font-weight: 500; opacity: .72; flex: 0 0 auto; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.intranet-bar .ib-me.ib-on { opacity: .82; }
+
+/* back button in the shared bar (the app window has no browser chrome) */
+.intranet-bar .ib-back {
+  flex: 0 0 auto; margin-right: 4px; width: 26px; height: 26px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid rgba(127,137,127,.35); border-radius: 8px; background: transparent;
+  color: inherit; opacity: .7; font-size: 15px; line-height: 1; cursor: pointer;
+}
+.intranet-bar .ib-back:hover { opacity: 1; background: rgba(127,137,127,.14); }

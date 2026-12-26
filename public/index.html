@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>IntraNet</title>
+<meta name="description" content="IntraNet — self-hosted workspace hub">
+<meta name="theme-color" content="#151a17">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="brand">
+      <img class="logo" src="/icon.svg" width="48" height="48" alt="">
+      <div>
+        <p class="mark">self-hosted</p>
+        <h1>IntraNet</h1>
+      </div>
+    </div>
+    <div class="searchwrap">
+      <input id="q" type="search" placeholder="Search modules" autocomplete="off" spellcheck="false" aria-label="Search modules">
+      <kbd id="kbd">Ctrl K</kbd>
+    </div>
+    <div class="me" id="me" aria-live="polite"></div>
+  </header>
+
+  <p class="lead">People's Workspace</p>
+
+  <div id="today" class="today" hidden></div>
+
+  <section id="capture" class="capture" hidden>
+    <form id="capture-form" autocomplete="off">
+      <input id="capture-input" type="text" maxlength="2000" placeholder="Capture — drop it here, sort it later" aria-label="Capture a thought">
+      <span id="capture-msg" class="cmsg" aria-live="polite"></span>
+    </form>
+    <ul id="capture-list" class="clist" hidden></ul>
+  </section>
+
+  <main id="groups"></main>
+
+  <p id="empty" class="empty" hidden>No module matches that.</p>
+
+  <footer>
+    <span id="statusline" aria-live="polite">&hellip;</span>
+    <nav>
+      <a href="https://github.com/RedStarAqua/intranet">Source</a>
+    </nav>
+  </footer>
+
+</div>
+<dialog id="signin" class="signin">
+  <form id="signin-form">
+    <h2>Sign in</h2>
+    <p class="hint">One sign-in with your Huly account covers every module.</p>
+    <label>Email
+      <input id="li-email" type="email" autocomplete="username" required>
+    </label>
+    <label>Password
+      <input id="li-pass" type="password" autocomplete="current-password" required>
+    </label>
+    <label id="li-code-row" hidden>2FA code
+      <input id="li-code" inputmode="numeric" autocomplete="one-time-code">
+    </label>
+    <p class="err" id="li-err" hidden></p>
+    <div class="actions">
+      <button type="button" id="li-cancel" class="ghost">Cancel</button>
+      <button type="submit" id="li-go">Sign in</button>
+    </div>
+  </form>
+</dialog>
+<script src="/app.js"></script>
+</body>
+</html>
