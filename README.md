@@ -1,4 +1,12 @@
-# IntraNet
+<p align="center">
+  <img src="assets/banner.svg" alt="IntraNet — self-hosted workspace hub" width="100%">
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/RedStarAqua/intranet?style=flat-square&color=59b79c&labelColor=1f6f5c" alt="License: AGPL-3.0"></a>
+  <a href="https://github.com/RedStarAqua/intranet/tags"><img src="https://img.shields.io/github/v/tag/RedStarAqua/intranet?style=flat-square&color=59b79c&labelColor=1f6f5c" alt="Latest tag"></a>
+  <img src="https://img.shields.io/badge/self--hosted-internal%20only-59b79c?style=flat-square&labelColor=1f6f5c" alt="self-hosted, internal only">
+</p>
 
 A self-hosted workspace hub for a small organisation: one door, a shell bar on every module,
 one sign-in.
@@ -132,3 +140,5 @@ and repaints a few app tokens (Huly, Headplane/SolidTime, Element) to the IntraN
 ## License
 
 AGPL-3.0-or-later. See `LICENSE`.
+
+Banner and social preview art live in `assets/`, rendered by `branding/make_github_assets.py`.
