@@ -470,12 +470,18 @@ class Handler(SimpleHTTPRequestHandler):
         return True
 
     def _server_only(self):
-        """True for non-browser callers (module servers): no browser fetch metadata."""
+        """True for non-browser callers (module servers): no browser fetch metadata.
+
+        Sec-Fetch-Mode is deliberately NOT checked: Node's fetch() sends
+        "sec-fetch-mode: cors" even without a browser. Browsers always add
+        Sec-Fetch-Site and Sec-Fetch-Dest (and Origin/Referer on cross-site calls),
+        which Node/curl do not.
+        """
         return not (
             self.headers.get("Origin")
             or self.headers.get("Referer")
-            or self.headers.get("Sec-Fetch-Mode")
             or self.headers.get("Sec-Fetch-Site")
+            or self.headers.get("Sec-Fetch-Dest")
         )
 
     def do_POST(self):
