@@ -61,6 +61,9 @@ Environment variables (all optional except the workspace):
 | `INTRANET_TZ` | `Europe/Berlin` | timezone for the today line |
 | `INTRANET_SSO_STATE` | `./state/sso.json` | session store |
 | `INTRANET_CAPTURES` | `./state/captures.json` | capture inbox |
+| `INTRANET_MATRIX_URL` | *(empty)* | Matrix homeserver base URL for notifications, e.g. `https://chat.mesh.internal` |
+| `INTRANET_MATRIX_ROOM` | *(empty)* | room ID that receives notifications (capture additions) |
+| `INTRANET_MATRIX_TOKEN` | *(empty)* | access token for the notification bot account |
 
 Two optional files:
 

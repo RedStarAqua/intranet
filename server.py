@@ -32,6 +32,9 @@ INTEGRATIONS = os.path.join(HERE, "state", "integrations.json")
 TZ = ZoneInfo(os.environ.get("INTRANET_TZ", "Europe/Berlin"))
 CAPTURES_FILE = os.environ.get("INTRANET_CAPTURES", os.path.join(HERE, "state", "captures.json"))
 APLOG_BASE = os.environ.get("INTRANET_APLOG", "")
+MATRIX_URL = os.environ.get("INTRANET_MATRIX_URL", "").rstrip("/")
+MATRIX_ROOM = os.environ.get("INTRANET_MATRIX_ROOM", "")
+MATRIX_TOKEN = os.environ.get("INTRANET_MATRIX_TOKEN", "")
 
 # --- shared session (rail 3) -------------------------------------------------
 SSO_COOKIE = "intranet_sso"
@@ -84,6 +87,31 @@ try:
         HULY_CTX.load_verify_locations(cafile=CA)
 except Exception:
     pass
+
+
+def matrix_notify(text):
+    """Post a message to the Matrix notification room (no-op when not configured)."""
+    if not (MATRIX_URL and MATRIX_ROOM and MATRIX_TOKEN and text):
+        return False
+    txn = secrets.token_hex(12)
+    url = "%s/_matrix/client/v3/rooms/%s/send/m.room.message/%s" % (
+        MATRIX_URL, quote(MATRIX_ROOM, safe=""), txn)
+    body = json.dumps({"msgtype": "m.text", "body": text}).encode()
+    req = Request(url, data=body, method="PUT", headers={
+        "Authorization": "Bearer " + MATRIX_TOKEN,
+        "Content-Type": "application/json",
+    })
+    try:
+        ctx = HULY_CTX if MATRIX_URL.startswith("https://") else None
+        with urlopen(req, timeout=4, context=ctx) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def matrix_notify_async(text):
+    if MATRIX_URL and MATRIX_ROOM and MATRIX_TOKEN:
+        threading.Thread(target=matrix_notify, args=(text,), daemon=True).start()
 
 
 def huly_rpc(method, params, token=None):
@@ -553,6 +581,9 @@ class Handler(SimpleHTTPRequestHandler):
                 data = _load_captures()
                 data.setdefault("items", []).append(item)
                 _save_captures(data)
+            who = s.get("name") or s.get("email") or "someone"
+            note = text if len(text) <= 500 else text[:499] + "…"
+            matrix_notify_async("📥 %s captured: %s" % (who, note))
             return self._json(200, {"ok": True, "item": item})
         if path == "/api/capture/delete":
             _, s = self._session()
