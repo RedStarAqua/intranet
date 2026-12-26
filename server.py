@@ -45,6 +45,11 @@ HULY_WORKSPACE = os.environ.get("INTRANET_HULY_WORKSPACE", "")
 _sso_lock = threading.Lock()
 
 
+def _ensure_parent(path):
+    """Create a state file's parent directory (also safe for relative filenames)."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+
+
 def _load_sessions():
     try:
         with open(SSO_STATE) as f:
@@ -59,7 +64,7 @@ _sessions = _load_sessions()
 
 
 def _save_sessions():
-    os.makedirs(os.path.dirname(SSO_STATE), exist_ok=True)
+    _ensure_parent(SSO_STATE)
     tmp = SSO_STATE + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
@@ -285,7 +290,7 @@ def _load_captures():
 
 
 def _save_captures(data):
-    os.makedirs(os.path.dirname(CAPTURES_FILE), exist_ok=True)
+    _ensure_parent(CAPTURES_FILE)
     tmp = CAPTURES_FILE + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
@@ -310,23 +315,36 @@ def _post_json(url, obj, headers=None, timeout=15):
         return json.loads(r.read().decode())
 
 
+_triaging = set()  # capture ids in flight to the AP Log (guarded by _cap_lock)
+
+
 def capture_to_ap(sid, email, cid, project):
-    """Triage one capture into an AP: POST the AP Log's own /api/create as the signed-in user."""
+    """Triage one capture into an AP: POST the AP Log's own /api/create as the signed-in user.
+
+    Check-and-claim happens under _cap_lock, so two concurrent triage requests for the
+    same capture cannot both reach the AP Log (one creates it, the other gets refused).
+    """
     with _cap_lock:
         data = _load_captures()
         item = next((i for i in data.get("items", []) if i.get("id") == cid and i.get("by") == email), None)
-    if not item:
-        return None, "capture not found"
-    if item.get("status") != "new":
-        return None, "already triaged"
-    project = str(project or "").strip().upper()
-    if not project:
-        return None, "pick a project"
-    title = (item.get("text") or "").strip().splitlines()[0][:200]
-    body = {"title": title, "project": project, "text": item.get("text") or ""}
+        if not item:
+            return None, "capture not found"
+        if item.get("status") != "new":
+            return None, "already triaged"
+        if cid in _triaging:
+            return None, "triage already in progress"
+        project = str(project or "").strip().upper()
+        if not project:
+            return None, "pick a project"
+        _triaging.add(cid)
+        title = (item.get("text") or "").strip().splitlines()[0][:200]
+        text = item.get("text") or ""
+    body = {"title": title, "project": project, "text": text}
     try:
         res = _post_json(APLOG_BASE + "/api/create", body, {"Cookie": "%s=%s" % (SSO_COOKIE, sid)}, timeout=30)
     except HTTPError as e:
+        with _cap_lock:
+            _triaging.discard(cid)
         msg = ""
         try:
             msg = json.loads(e.read().decode()).get("error") or ""
@@ -334,10 +352,13 @@ def capture_to_ap(sid, email, cid, project):
             pass
         return None, msg or ("AP Log error %s" % e.code)
     except Exception as e:
+        with _cap_lock:
+            _triaging.discard(cid)
         return None, "AP Log unreachable (%s)" % type(e).__name__
     issue = (res or {}).get("issue") or {}
     ident = issue.get("identifier") or ""
     with _cap_lock:
+        _triaging.discard(cid)
         data = _load_captures()
         for i in data.get("items", []):
             if i.get("id") == cid:
@@ -388,12 +409,12 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_header("Access-Control-Allow-Credentials", "true")
         super().end_headers()
 
-    def _json(self, code, obj, headers=None):
+    def _json(self, code, obj, headers=None, cors=True):
         body = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
-        merged = dict(self._cors())
+        merged = dict(self._cors() if cors else {})
         merged.update(headers or {})
         for k, v in merged.items():
             self.send_header(k, v)
@@ -430,8 +451,37 @@ class Handler(SimpleHTTPRequestHandler):
         s["lastUsed"] = int(now)
         return sid, s
 
+    def _origin_ok(self):
+        """CSRF guard: state-changing calls must come from the hub's own origin.
+
+        Browsers send Origin on cross-site and same-site POSTs; a subdomain page on
+        *.mesh.internal therefore cannot trip logout / capture delete / AP triage.
+        Non-browser callers (curl, module servers) send no Origin and pass.
+        """
+        origin = self.headers.get("Origin")
+        if origin:
+            host = origin.split("://", 1)[-1].split("/", 1)[0].split(":")[0].lower()
+            req_host = (self.headers.get("Host") or "").split(":")[0].lower()
+            if not host or host != req_host:
+                return False
+        sfs = self.headers.get("Sec-Fetch-Site")
+        if sfs and sfs not in ("same-origin", "none"):
+            return False
+        return True
+
+    def _server_only(self):
+        """True for non-browser callers (module servers): no browser fetch metadata."""
+        return not (
+            self.headers.get("Origin")
+            or self.headers.get("Referer")
+            or self.headers.get("Sec-Fetch-Mode")
+            or self.headers.get("Sec-Fetch-Site")
+        )
+
     def do_POST(self):
         path = self.path.split("?")[0]
+        if not self._origin_ok():
+            return self._json(403, {"ok": False, "error": "cross-origin request refused"})
         if path == "/api/sso/login":
             b = self._body()
             email = str(b.get("email") or "").strip()
@@ -549,10 +599,15 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(401, {"signedIn": False})
             return self._json(200, {"signedIn": True, "email": s.get("email"), "name": s.get("name"), "role": s.get("role")})
         if path == "/api/sso/whoami":
+            # Module-server handoff only: carries the Huly workspace token, so browser pages
+            # (which always send fetch metadata) must never be able to read it, and the
+            # response is served without CORS headers.
+            if not self._server_only():
+                return self._json(403, {"error": "whoami is for module servers"}, cors=False)
             _, s = self._session()
             if not s:
-                return self._json(401, {"error": "no session"})
-            return self._json(200, {"email": s.get("email"), "account": s.get("account"), "token": s.get("token"), "role": s.get("role"), "name": s.get("name")})
+                return self._json(401, {"error": "no session"}, cors=False)
+            return self._json(200, {"email": s.get("email"), "account": s.get("account"), "token": s.get("token"), "role": s.get("role"), "name": s.get("name")}, cors=False)
         return super().do_GET()
 
     def log_message(self, fmt, *args):

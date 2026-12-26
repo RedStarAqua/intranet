@@ -35,8 +35,11 @@ The examples use `mesh.internal` as the internal domain. Swap in your own.
 - **A shared bar.** `public/shell.js` is one `<script>` include. It draws the bar: back,
   brand (links to the hub), the module links, the signed-in name. `shell.css` carries the look.
 - **A shared session.** `POST /api/sso/login` signs in through Huly's accounts RPC, then sets
-  an `intranet_sso` cookie on your internal domain. Any module can call `GET /api/sso/whoami`
-  with that cookie to learn who this is. The cookie is HttpOnly, Secure, SameSite=Lax.
+  an `intranet_sso` cookie on your internal domain. A module's **server** calls
+  `GET /api/sso/whoami` with that cookie to learn who this is (whoami refuses browser
+  requests and sends no CORS headers, since its reply carries the Huly workspace token).
+  The cookie is HttpOnly, Secure, SameSite=Lax. State-changing POSTs are same-origin
+  guarded (Origin / Sec-Fetch-Site must match the hub host).
 - **The today line.** `GET /api/today` aggregates overdue/due APs (from the AP Log module)
   and tracked time (from SolidTime) for the signed-in person.
 - **Capture inbox.** `POST /api/capture` takes a one-line note under the session; notes can be
@@ -131,7 +134,7 @@ and repaints a few app tokens (Huly, Headplane/SolidTime, Element) to the IntraN
 | POST | `/api/sso/login` | none | `{email, password, code?}` → sets the cookie |
 | POST | `/api/sso/logout` | session | clears the cookie |
 | GET | `/api/sso/me` | session | `{email, name, role}` |
-| GET | `/api/sso/whoami` | session | `{email, account, token, role, name}` for module servers |
+| GET | `/api/sso/whoami` | session | `{email, account, token, role, name}`; module servers only (browser requests get 403, no CORS) |
 | GET | `/api/capture` | session | your captures |
 | POST | `/api/capture` | session | add one |
 | POST | `/api/capture/delete` | session | remove one of yours |
