@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -463,14 +463,24 @@ class Handler(SimpleHTTPRequestHandler):
     def _cors(self):
         """Echo the Origin for our own mesh hosts — module pages call /api/sso/me cross-origin."""
         origin = self.headers.get("Origin") or ""
-        host = origin.split("://", 1)[-1].split("/", 1)[0].split(":")[0].lower()
-        if host == SSO_DOMAIN or host.endswith("." + SSO_DOMAIN):
-            return {
-                "Access-Control-Allow-Origin": origin,
-                "Access-Control-Allow-Credentials": "true",
-                "Vary": "Origin",
-            }
-        return {}
+        try:
+            u = urlsplit(origin)
+            port = u.port
+        except ValueError:
+            return {}
+        host = (u.hostname or "").lower()
+        if u.scheme != "https" or not (host == SSO_DOMAIN or host.endswith("." + SSO_DOMAIN)):
+            return {}
+        if not all(ch.isalnum() or ch in "-." for ch in host):
+            return {}
+        # Rebuild from the validated parts instead of echoing the raw header (CodeQL
+        # py/http-response-splitting): no CR/LF or attacker-chosen bytes reach a header.
+        allowed = "https://" + host + ((":{}".format(port)) if port else "")
+        return {
+            "Access-Control-Allow-Origin": allowed,
+            "Access-Control-Allow-Credentials": "true",
+            "Vary": "Origin",
+        }
 
     def end_headers(self):
         """CORS on every response (static files too) so cross-origin module pages can fetch
