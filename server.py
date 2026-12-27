@@ -11,6 +11,7 @@ whoami with the cookie to accept the session, then fall back to own login.
 """
 import json
 import os
+import queue
 import secrets
 import ssl
 import threading
@@ -109,9 +110,36 @@ def matrix_notify(text):
         return False
 
 
+_notify_q = queue.Queue(maxsize=64)
+_notify_worker_lock = threading.Lock()
+_notify_worker_started = False
+
+
+def _notify_worker():
+    while True:
+        text = _notify_q.get()
+        try:
+            matrix_notify(text)
+        except Exception:
+            pass
+        finally:
+            _notify_q.task_done()
+
+
 def matrix_notify_async(text):
-    if MATRIX_URL and MATRIX_ROOM and MATRIX_TOKEN:
-        threading.Thread(target=matrix_notify, args=(text,), daemon=True).start()
+    """Queue a Matrix notification for the single bounded worker (drop when full)."""
+    global _notify_worker_started
+    if not (MATRIX_URL and MATRIX_ROOM and MATRIX_TOKEN and text):
+        return False
+    with _notify_worker_lock:
+        if not _notify_worker_started:
+            threading.Thread(target=_notify_worker, name="matrix-notify", daemon=True).start()
+            _notify_worker_started = True
+    try:
+        _notify_q.put_nowait(text)
+    except queue.Full:
+        return False
+    return True
 
 
 def huly_rpc(method, params, token=None):
@@ -196,15 +224,22 @@ def probe(url):
         return False
 
 
+_status_lock = threading.Lock()
+
+
 def status():
     now = time.time()
     if _cache["data"] is not None and now - _cache["at"] < CACHE_TTL:
         return _cache["data"]
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        result = dict(zip(SERVICES, ex.map(probe, SERVICES.values())))
-    data = {"checked": int(now), "services": result}
-    _cache.update(at=now, data=data)
-    return data
+    with _status_lock:
+        now = time.time()
+        if _cache["data"] is not None and now - _cache["at"] < CACHE_TTL:
+            return _cache["data"]
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            result = dict(zip(SERVICES, ex.map(probe, SERVICES.values())))
+        data = {"checked": int(now), "services": result}
+        _cache.update(at=now, data=data)
+        return data
 
 
 def fmt_dur(secs):
@@ -307,6 +342,18 @@ def today_data(sid):
     return out
 
 _cap_lock = threading.Lock()
+CAPTURE_TOTAL_MAX = 2000
+CAPTURE_PER_USER_MAX = 200
+CAPTURE_RETENTION_DAYS = 180
+
+
+def _prune_captures(items, now):
+    """Drop expired captures and cap the total (newest kept)."""
+    cutoff = now - CAPTURE_RETENTION_DAYS * 86400
+    items = [i for i in items if isinstance(i, dict) and i.get("at", 0) >= cutoff]
+    if len(items) > CAPTURE_TOTAL_MAX:
+        items = sorted(items, key=lambda i: i.get("at", 0), reverse=True)[:CAPTURE_TOTAL_MAX]
+    return items
 
 
 def _load_captures():
@@ -579,7 +626,12 @@ class Handler(SimpleHTTPRequestHandler):
             item = {"id": secrets.token_hex(6), "by": s.get("email"), "text": text, "at": int(time.time()), "status": "new"}
             with _cap_lock:
                 data = _load_captures()
-                data.setdefault("items", []).append(item)
+                items = data.setdefault("items", [])
+                if sum(1 for i in items if isinstance(i, dict) and i.get("by") == s.get("email")) >= CAPTURE_PER_USER_MAX:
+                    return self._json(429, {"ok": False, "error": "Capture limit reached, triage or delete some first."})
+                items = _prune_captures(items, item["at"])
+                items.append(item)
+                data["items"] = items
                 _save_captures(data)
             who = s.get("name") or s.get("email") or "someone"
             note = text if len(text) <= 500 else text[:499] + "…"
