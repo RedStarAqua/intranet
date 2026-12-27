@@ -7,7 +7,7 @@ os.makedirs(br, exist_ok=True)
 # unpack tar to branding (already unpacked by shell before this script? do it here via tarfile)
 import tarfile
 with tarfile.open(os.environ.get("ELEMENT_BRANDING_TGZ", "/tmp/el-branding.tgz")) as tf:
-    tf.extractall(br)
+    tf.extractall(br, filter="data")  # refuse absolute paths, links and traversal members
 
 for f in ["config.json", "index.html", "manifest.json"]:
     src = os.path.join(root, f)
