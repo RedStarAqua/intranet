@@ -475,7 +475,9 @@ class Handler(SimpleHTTPRequestHandler):
             return {}
         # Rebuild from the validated parts instead of echoing the raw header (CodeQL
         # py/http-response-splitting): no CR/LF or attacker-chosen bytes reach a header.
-        allowed = "https://" + host + ((":{}".format(port)) if port else "")
+        # CodeQL's py/http-response-splitting sanitiser is an explicit newline strip;
+        # keep the replace literals inline so the query recognises it.
+        allowed = ("https://" + host + ((":{}".format(port)) if port else "")).replace("\r", "").replace("\n", "")
         return {
             "Access-Control-Allow-Origin": allowed,
             "Access-Control-Allow-Credentials": "true",
