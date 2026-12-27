@@ -306,3 +306,13 @@ document.getElementById('capture-form').addEventListener('submit', async (ev) =>
   });
   render();
 })();
+
+/* --- welcome page switch: the landing page's Enter sets this flag to off --- */
+(function () {
+  const b = document.getElementById('welcome-toggle');
+  if (!b) return;
+  b.addEventListener('click', () => {
+    try { localStorage.removeItem('intranet.welcome'); } catch (e) {}
+    location.href = '/welcome.html';
+  });
+})();

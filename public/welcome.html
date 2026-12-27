@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Welcome to IntraNet</title>
+<meta name="theme-color" content="#151a17">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+<style>
+  .welcome-wrap { min-height: 100vh; display: flex; flex-direction: column; justify-content: center; }
+  .welcome-wrap .lead { margin: 18px 0 24px; font-size: 18px; }
+  .welcome-wrap p { max-width: 62ch; }
+  .welcome-wrap .intro { color: #cfd8d0; margin: 0 0 18px; }
+  .welcome-wrap .enter {
+    display: inline-block; margin: 22px 0 6px; padding: 12px 22px; border-radius: 10px;
+    border: 1px solid #59b79c; background: #59b79c; color: #0f1512; font-weight: 600;
+    text-decoration: none;
+  }
+  .welcome-wrap .enter:hover, .welcome-wrap .enter:focus-visible { background: #6cc5a9; border-color: #6cc5a9; outline: none; }
+  .welcome-wrap .fine { color: #6f7d73; font-size: 13px; margin: 18px 0 0; }
+  .welcome-wrap .fine a { color: #96a399; }
+  .welcome-wrap .fine a:hover { color: #59b79c; }
+</style>
+</head>
+<body>
+<div class="wrap welcome-wrap">
+
+  <header class="brand">
+    <img class="logo" src="/icon.svg" width="48" height="48" alt="">
+    <div>
+      <p class="mark">mesh.internal</p>
+      <h1>Welcome to IntraNet</h1>
+    </div>
+  </header>
+
+  <p class="lead">People&rsquo;s Workspace</p>
+
+  <p class="intro">One door to the workspace: AP Log, Activity Log, Meetings &amp; Decisions, Organogram,
+  Hatta, Stock, Expense Log, Time, Budget, Platform, Chat.</p>
+
+  <p class="intro">The Homepage is your launcher. It opens with today&rsquo;s line &mdash; what&rsquo;s due,
+  what&rsquo;s running, what&rsquo;s captured &mdash; then the module tiles, one search box (Ctrl K), and
+  the capture box.</p>
+
+  <nav><a class="enter" id="enter" href="/">Enter the portal &rarr;</a></nav>
+
+  <p class="fine">No key yet? Ask the hub administrator for access.</p>
+
+</div>
+<script>
+(() => {
+  // "Enter" switches the landing page off for this browser; the Homepage footer can switch it back on.
+  const go = (ev) => {
+    try { localStorage.setItem('intranet.welcome', 'off'); } catch (e) {}
+    if (ev) ev.preventDefault();
+    location.href = '/';
+  };
+  document.getElementById('enter').addEventListener('click', go);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+})();
+</script>
+</body>
+</html>

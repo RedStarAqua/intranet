@@ -7,6 +7,10 @@
 <title>IntraNet</title>
 <meta name="description" content="IntraNet — self-hosted workspace hub">
 <meta name="theme-color" content="#151a17">
+<script>
+  // Landing gate: a first visit lands on the welcome page; its Enter button sets the flag to off.
+  try { if (localStorage.getItem('intranet.welcome') !== 'off') location.replace('/welcome.html'); } catch (e) {}
+</script>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -49,6 +53,7 @@
   <footer>
     <span id="statusline" aria-live="polite">&hellip;</span>
     <nav>
+      <button id="welcome-toggle" type="button" class="linkish" title="Show the welcome page again">Welcome page: off</button>
       <a href="https://github.com/RedStarAqua/intranet">Source</a>
     </nav>
   </footer>
