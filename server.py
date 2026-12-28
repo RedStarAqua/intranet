@@ -202,6 +202,11 @@ SERVICES = {
 }
 if not APLOG_BASE:
     APLOG_BASE = SERVICES.get("ap", "").rstrip("/")
+# Idea button: the module-level POST /api/idea creates a Platform Issue through the courses
+# module (which already holds the Huly Platform Issue schema lookup and the user's session).
+IDEA_API = os.environ.get("INTRANET_IDEA_API", "")
+if not IDEA_API and SERVICES.get("courses"):
+    IDEA_API = SERVICES["courses"].rstrip("/") + "/api/idea"
 
 CTX = ssl.create_default_context()
 try:
@@ -556,6 +561,27 @@ class Handler(SimpleHTTPRequestHandler):
             return False
         return True
 
+    def _origin_mesh_ok(self):
+        """CSRF guard for cross-module hub calls: allow same-host and *.mesh.internal origins."""
+        origin = self.headers.get("Origin")
+        if origin:
+            try:
+                u = urlsplit(origin)
+                host = (u.hostname or "").lower()
+            except ValueError:
+                return False
+            req_host = (self.headers.get("Host") or "").split(":")[0].lower()
+            if u.scheme != "https" or not host:
+                return False
+            if not all(ch.isalnum() or ch in "-." for ch in host):
+                return False
+            if not (host == req_host or host == SSO_DOMAIN or host.endswith("." + SSO_DOMAIN)):
+                return False
+        sfs = self.headers.get("Sec-Fetch-Site")
+        if sfs and sfs not in ("same-origin", "same-site", "none"):
+            return False
+        return True
+
     def _server_only(self):
         """True for non-browser callers (module servers): no browser fetch metadata.
 
@@ -573,7 +599,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
-        if not self._origin_ok():
+        if path != "/api/idea" and not self._origin_ok():
             return self._json(403, {"ok": False, "error": "cross-origin request refused"})
         if path == "/api/sso/login":
             b = self._body()
@@ -627,6 +653,39 @@ class Handler(SimpleHTTPRequestHandler):
                     _save_sessions()
             cookie = "%s=; Domain=%s; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" % (SSO_COOKIE, SSO_DOMAIN)
             return self._json(200, {"ok": True}, {"Set-Cookie": cookie})
+        if path == "/api/idea":
+            if not self._origin_mesh_ok():
+                return self._json(403, {"ok": False, "error": "cross-origin request refused"})
+            sid, s = self._session()
+            if not s:
+                return self._json(401, {"ok": False, "error": "Sign in first."})
+            if not IDEA_API:
+                return self._json(503, {"ok": False, "error": "Idea Box is not configured."})
+            b = self._body()
+            where = str(b.get("where") or "").strip()[:300]
+            what = str(b.get("what") or "").strip()[:2000]
+            if not where:
+                return self._json(400, {"ok": False, "error": "Missing the module name."})
+            if not what:
+                return self._json(400, {"ok": False, "error": "Say in a few words what is missing."})
+            req = Request(
+                IDEA_API,
+                data=json.dumps({"where": where, "what": what}).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json", "Cookie": "%s=%s" % (SSO_COOKIE, sid)},
+            )
+            try:
+                with urlopen(req, timeout=25, context=CTX) as r:
+                    data = json.loads(r.read().decode("utf-8") or "{}")
+                return self._json(200, data)
+            except HTTPError as e:
+                try:
+                    data = json.loads(e.read().decode("utf-8") or "{}")
+                except Exception:
+                    data = {"ok": False, "error": "Could not file the idea (%s)." % e.code}
+                return self._json(e.code if 400 <= e.code < 500 else 502, data)
+            except Exception:
+                return self._json(502, {"ok": False, "error": "The Idea Box is unreachable right now — try again in a minute."})
         if path == "/api/capture":
             sid, s = self._session()
             if not s:

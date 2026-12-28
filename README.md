@@ -139,6 +139,7 @@ and repaints a few app tokens (Huly, Headplane/SolidTime, Element) to the IntraN
 | GET | `/api/sso/me` | session | `{email, name, role}` |
 | GET | `/api/sso/whoami` | session | `{email, account, token, role, name}`; module servers only (browser requests get 403, no CORS) |
 | GET | `/api/capture` | session | your captures |
+| POST | `/api/idea` | session | file a module-level idea (`{where, what}`) as a Huly Platform Issue |
 | POST | `/api/capture` | session | add one |
 | POST | `/api/capture/delete` | session | remove one of yours |
 | POST | `/api/capture/ap` | session | triage a capture into the AP Log |
