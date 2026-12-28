@@ -644,7 +644,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         """CORS on every response (static files too) so cross-origin module pages can fetch
-        shell.css/js from the hub."""
+        shell.css/js from the hub. Static files revalidate every time: the hub ships no
+        fingerprinted URLs, and a stale cached app.js against a fresh modules.json showed
+        "No module matches that" (Lyra, 2026-12-28)."""
+        if not getattr(self, "_cachectl_sent", False):
+            self.send_header("Cache-Control", "no-cache")
         if not getattr(self, "_cors_sent", False):
             c = self._cors()
             if c:
@@ -659,6 +663,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
+        self._cachectl_sent = True
         merged = dict(self._cors() if cors else {})
         merged.update(headers or {})
         for k, v in merged.items():
