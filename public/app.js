@@ -305,10 +305,12 @@ function initPage(data) {
   }
 
   // home: the gates screen; the same modules feed the search results that replace it while typing
-  buildTiles(gates.map(g => ({
+  const searchGroups = gates.map(g => ({
     title: g.title,
     items: (g.categories || []).flatMap(c => c.items || [])
-  })));
+  }));
+  if (data.center) searchGroups.push({ title: data.center.name || 'Chat', items: [data.center] });
+  buildTiles(searchGroups);
   renderGates(data);
   groupsEl.hidden = true;
 }
