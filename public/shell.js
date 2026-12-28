@@ -111,7 +111,7 @@
     bar.appendChild(me);
 
     // One Idea button per module: files a Platform Issue through the hub (POST /api/idea).
-    var ideaModule = document.title || 'IntraNet';
+    var ideaModule = window.INTRANET_IDEA_MODULE || document.title || 'IntraNet';
     var ideaBtn = mk('button', 'ib-idea', 'Idea');
     // small lightbulb beside the label
     ideaBtn.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false"'

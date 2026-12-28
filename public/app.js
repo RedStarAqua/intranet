@@ -120,6 +120,7 @@ function escapeHtml(s) {
 async function loadToday() {
   const el = document.getElementById('today');
   if (!el) return;
+  if (gateId) { el.hidden = true; return; }   // Today lives on the front page only
   try {
     const r = await fetch('/api/today', { cache: 'no-store' });
     const d = await r.json();
@@ -205,6 +206,7 @@ function renderCaptures() {
 async function loadCaptures() {
   const sec = document.getElementById('capture');
   if (!sec) return;
+  if (gateId) { sec.hidden = true; return; }  // Capture lives on the front page only
   try {
     const r = await fetch('/api/capture', { cache: 'no-store' });
     if (!r.ok) { sec.hidden = true; return; }
@@ -229,6 +231,44 @@ document.getElementById('capture-form').addEventListener('submit', async (ev) =>
 });
 
 /* --- the gates screen: three doors in a triangle, Chat at the hub --- */
+function drawGateWeb() {
+  if (!gatesEl || gatesEl.hidden) return;
+  const svg = gatesEl.querySelector('.gate-web');
+  if (!svg) return;
+  const box = gatesEl.getBoundingClientRect();
+  if (!box.width || !box.height) return;
+  svg.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const cimg = gatesEl.querySelector('.gate-center .gate-pic');
+  if (!cimg) return;
+  const cr = cimg.getBoundingClientRect();
+  const cx = cr.left + cr.width / 2 - box.left;
+  const cy = cr.top + cr.height / 2 - box.top;
+  const GAP = 6;                   // a millimetre or two of air between wire and pictogram
+  const NS = 'http://www.w3.org/2000/svg';
+  gatesEl.querySelectorAll('.gate').forEach((a, i) => {
+    const img = a.querySelector('.gate-pic');
+    if (!img) return;
+    const r = img.getBoundingClientRect();
+    const L = r.left - box.left, T = r.top - box.top;
+    const R = L + r.width, B = T + r.height;
+    const k = r.width * 0.10;      // the tip of the pictogram's rounded corner
+    let tx, ty;
+    if (i === 0) {
+      // the apex wire ends under its caption block, so it never strikes through the words
+      tx = cx; ty = a.getBoundingClientRect().bottom - box.top;
+    } else if (i === 1) { tx = R - k; ty = T + k; }   // inner corner, bottom-left door
+    else { tx = L + k; ty = T + k; }                  // inner corner, bottom-right door
+    const dx = tx - cx, dy = ty - cy;
+    const len = Math.hypot(dx, dy) || 1;
+    const l = document.createElementNS(NS, 'line');
+    l.setAttribute('x1', cx.toFixed(1)); l.setAttribute('y1', cy.toFixed(1));
+    l.setAttribute('x2', (tx - dx / len * GAP).toFixed(1));
+    l.setAttribute('y2', (ty - dy / len * GAP).toFixed(1));
+    svg.appendChild(l);
+  });
+}
+
 function renderGates(data) {
   if (!gatesEl) return;
   const gates = data.gates || [];
@@ -238,21 +278,12 @@ function renderGates(data) {
   const NS = 'http://www.w3.org/2000/svg';
   const web = document.createElementNS(NS, 'svg');
   web.setAttribute('class', 'gate-web');
-  web.setAttribute('viewBox', '0 0 100 100');
-  web.setAttribute('preserveAspectRatio', 'none');
   web.setAttribute('aria-hidden', 'true');
-  // same anchor points as the .gate-N positions in style.css (top, bottom-left, bottom-right)
-  for (const [x, y] of [[50, 14], [17, 85], [83, 85]]) {
-    const l = document.createElementNS(NS, 'line');
-    l.setAttribute('x1', 50); l.setAttribute('y1', 51);
-    l.setAttribute('x2', x); l.setAttribute('y2', y);
-    web.appendChild(l);
-  }
   gatesEl.appendChild(web);
 
-  gates.forEach((g, i) => {
+  function gateAnchor(g, cls) {
     const a = document.createElement('a');
-    a.className = 'gate gate-' + i;
+    a.className = 'gate ' + cls;
     a.href = '/gate/' + encodeURIComponent(g.id);
     a.dataset.gate = g.id;
     a.innerHTML = '<img class="gate-pic" src="' + g.icon + '" alt="" width="104" height="104">' +
@@ -260,21 +291,44 @@ function renderGates(data) {
       (g.desc ? '<span class="gate-desc"></span>' : '');
     a.querySelector('.gate-name').textContent = g.title;
     if (g.desc) a.querySelector('.gate-desc').textContent = g.desc;
-    gatesEl.appendChild(a);
-  });
+    return a;
+  }
 
-  const c = data.center;
-  if (c && c.href) {
+  // the three rows are flex children: caption text counts in the spacing
+  const top = document.createElement('div');
+  top.className = 'gate-row';
+  top.appendChild(gateAnchor(gates[0], 'gate-0'));
+  gatesEl.appendChild(top);
+
+  if (data.center && data.center.href) {
+    const c = data.center;
+    const mid = document.createElement('div');
+    mid.className = 'gate-row';
     const a = document.createElement('a');
     a.className = 'gate-center';
     a.href = c.href;
     a.title = c.desc || c.name;
     a.innerHTML = '<img class="gate-pic" src="' + c.icon + '" alt="" width="76" height="76"><span class="gate-name"></span>';
     a.querySelector('.gate-name').textContent = c.name || 'Chat';
-    gatesEl.appendChild(a);
+    mid.appendChild(a);
+    gatesEl.appendChild(mid);
   }
+
+  const bottom = document.createElement('div');
+  bottom.className = 'gate-row gate-row-bottom';
+  gates.slice(1).forEach((g, i) => bottom.appendChild(gateAnchor(g, 'gate-' + (i + 1))));
+  gatesEl.appendChild(bottom);
+
   gatesEl.hidden = false;
+  drawGateWeb();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(drawGateWeb);
+  if (window.ResizeObserver && !gatesEl.__webObs) {
+    gatesEl.__webObs = new ResizeObserver(drawGateWeb);
+    gatesEl.__webObs.observe(gatesEl);
+  }
 }
+
+window.addEventListener('resize', drawGateWeb);
 
 function initPage(data) {
   const gates = data.gates || [];
@@ -289,6 +343,11 @@ function initPage(data) {
     const gate = gates.find(g => g.id === gateId);
     if (gate) {
       document.title = gate.title + ' · IntraNet';
+      window.INTRANET_IDEA_MODULE = gate.title;
+      // every level below the front page carries the shell bar (the front page keeps Today + Capture)
+      const shell = document.createElement('script');
+      shell.src = '/shell.js';
+      document.body.appendChild(shell);
       qEl.placeholder = 'Search in ' + gate.title;
       if (crumbEl) crumbEl.hidden = false;
       if (gateHeadEl) {
@@ -322,9 +381,8 @@ function initPage(data) {
   } catch (e) {}
   applyFilter();
   loadStatus();
-  await loadToday();
-  await loadCaptures();
-  const shared = new URLSearchParams(location.search).get('text');
+  if (!gateId) { await loadToday(); await loadCaptures(); }
+  const shared = !gateId && new URLSearchParams(location.search).get('text');
   if (shared) {
     const ci = document.getElementById('capture-input');
     ci.value = shared;
