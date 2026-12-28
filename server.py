@@ -9,9 +9,12 @@ module host reads it. Huly is the IdP: the cookie maps to a server-side session
 holding the Huly workspace token for the signed-in person; module UIs call
 whoami with the cookie to accept the session, then fall back to own login.
 """
+import hashlib
+import hmac
 import json
 import os
 import queue
+import re
 import secrets
 import ssl
 import threading
@@ -20,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -37,6 +40,17 @@ MATRIX_URL = os.environ.get("INTRANET_MATRIX_URL", "").rstrip("/")
 MATRIX_ROOM = os.environ.get("INTRANET_MATRIX_ROOM", "")
 MATRIX_TOKEN = os.environ.get("INTRANET_MATRIX_TOKEN", "")
 
+# --- usage analytics (mechanical, zero-token layer) ---------------------------
+# Sanitized event contract only: module/action class/outcome/duration bucket.
+# No notes, titles, names, emails, search text or raw user IDs are stored.
+USAGE_DIR = os.environ.get("INTRANET_USAGE_DIR", os.path.join(HERE, "state", "usage"))
+USAGE_ACTION_CLASSES = ("module_open", "module_dwell", "feature_used", "flow_completed", "error")
+USAGE_OUTCOMES = ("ok", "error", "abort")
+USAGE_BUCKETS = ("none", "lt30s", "30s_2m", "2m_10m", "gt10m")
+_USAGE_MODULE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+_USAGE_REPORT_RE = re.compile(r"^(daily|weekly)/[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.md$")
+_usage_lock = threading.Lock()
+
 # --- shared session (rail 3) -------------------------------------------------
 SSO_COOKIE = "intranet_sso"
 SSO_DOMAIN = os.environ.get("INTRANET_SSO_DOMAIN", "mesh.internal")
@@ -52,6 +66,137 @@ _sso_lock = threading.Lock()
 def _ensure_parent(path):
     """Create a state file's parent directory (also safe for relative filenames)."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+
+
+def _usage_hmac_key():
+    """Per-install HMAC key for daily-rotating pseudonyms (never leaves state/)."""
+    os.makedirs(USAGE_DIR, mode=0o700, exist_ok=True)
+    path = os.path.join(USAGE_DIR, ".hmac-key")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            key = f.read().strip()
+        if key:
+            return key.encode("utf-8")
+    except FileNotFoundError:
+        pass
+    key = secrets.token_hex(32)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read().strip().encode("utf-8")
+    try:
+        os.write(fd, key.encode("utf-8"))
+    finally:
+        os.close(fd)
+    return key.encode("utf-8")
+
+
+def _usage_module_allowlist():
+    """Known module ids from modules.json (+ host fallbacks); None if unreadable."""
+    try:
+        with open(MODULES_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return None
+    ids = set()
+    for group in data.get("groups", []) or []:
+        for item in group.get("items", []) or []:
+            if not isinstance(item, dict):
+                continue
+            raw = str(item.get("id") or "").strip().lower()
+            slug = re.sub(r"[^a-z0-9_-]+", "-", raw).strip("-_")[:40]
+            if slug:
+                ids.add(slug)
+            href = str(item.get("href") or "")
+            host = urlsplit(href).hostname or ""
+            if host:
+                ids.add(host.split(".")[0])
+    if not ids:
+        return None
+    ids.update({"hub", "intranet", "usage"})
+    return ids
+
+
+def record_usage_event(body, email):
+    """Validate and append one sanitized event. Returns nothing; raises ValueError."""
+    raw_module = str(body.get("module") or "").strip().lower()
+    module = re.sub(r"[^a-z0-9_-]+", "-", raw_module).strip("-_")[:40]
+    if not module or not _USAGE_MODULE_RE.match(module):
+        raise ValueError("invalid module")
+    allowed = _usage_module_allowlist()
+    if allowed is not None and module not in allowed:
+        raise ValueError("unknown module")
+    action = str(body.get("action") or "").strip()
+    if action not in USAGE_ACTION_CLASSES:
+        raise ValueError("invalid action")
+    outcome = str(body.get("outcome") or "ok").strip()
+    if outcome not in USAGE_OUTCOMES:
+        raise ValueError("invalid outcome")
+    bucket = str(body.get("duration_bucket") or "none").strip()
+    if bucket not in USAGE_BUCKETS:
+        raise ValueError("invalid duration_bucket")
+    now = datetime.now(TZ)
+    day = now.strftime("%Y-%m-%d")
+    with _usage_lock:
+        key = _usage_hmac_key()
+        uid = hmac.new(key, (day + "|" + str(email or "")).encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+        rec = {"d": day, "h": now.hour, "m": module, "a": action, "o": outcome, "b": bucket, "u": uid}
+        events_dir = os.path.join(USAGE_DIR, "events")
+        os.makedirs(events_dir, mode=0o700, exist_ok=True)
+        path = os.path.join(events_dir, day + ".jsonl")
+        line = (json.dumps(rec, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, line)
+        finally:
+            os.close(fd)
+
+
+def _usage_reports_base():
+    return os.path.realpath(os.path.join(USAGE_DIR, "reports"))
+
+
+def list_usage_reports():
+    out = {"daily": [], "weekly": []}
+    base = _usage_reports_base()
+    for kind in ("daily", "weekly"):
+        d = os.path.join(base, kind)
+        try:
+            names = sorted(os.listdir(d), reverse=True)
+        except OSError:
+            continue
+        for name in names:
+            if not name.endswith(".md") or not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.md$", name):
+                continue
+            p = os.path.realpath(os.path.join(d, name))
+            if not p.startswith(d + os.sep):
+                continue
+            try:
+                st = os.stat(p)
+                with open(p, "r", encoding="utf-8", errors="replace") as f:
+                    first = f.readline().strip()
+                title = first[2:].strip() if first.startswith("# ") else name[:-3]
+                out[kind].append({"kind": kind, "name": name, "title": title[:200], "date": name[:-3], "size": st.st_size})
+            except OSError:
+                continue
+            if len(out[kind]) >= 100:
+                break
+    return out
+
+
+def read_usage_report(path):
+    if not _USAGE_REPORT_RE.match(path or ""):
+        raise ValueError("invalid report path")
+    base = _usage_reports_base()
+    p = os.path.realpath(os.path.join(base, path))
+    if not p.startswith(base + os.sep):
+        raise ValueError("invalid report path")
+    with open(p, "r", encoding="utf-8", errors="replace") as f:
+        data = f.read(400001)
+    if len(data) > 400000:
+        data = data[:400000] + "\n\n[truncated]\n"
+    return data
 
 
 def _load_sessions():
@@ -599,7 +744,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
-        if path != "/api/idea" and not self._origin_ok():
+        if path not in ("/api/idea", "/api/usage/event") and not self._origin_ok():
             return self._json(403, {"ok": False, "error": "cross-origin request refused"})
         if path == "/api/sso/login":
             b = self._body()
@@ -653,6 +798,19 @@ class Handler(SimpleHTTPRequestHandler):
                     _save_sessions()
             cookie = "%s=; Domain=%s; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" % (SSO_COOKIE, SSO_DOMAIN)
             return self._json(200, {"ok": True}, {"Set-Cookie": cookie})
+        if path == "/api/usage/event":
+            if not self._origin_mesh_ok():
+                return self._json(403, {"ok": False, "error": "cross-origin request refused"})
+            _, s = self._session()
+            if not s:
+                return self._json(401, {"ok": False, "error": "Sign in first."})
+            try:
+                record_usage_event(self._body(), s.get("email"))
+            except ValueError as e:
+                return self._json(400, {"ok": False, "error": str(e)})
+            except Exception:
+                return self._json(500, {"ok": False, "error": "usage event not recorded"})
+            return self._json(200, {"ok": True})
         if path == "/api/idea":
             if not self._origin_mesh_ok():
                 return self._json(403, {"ok": False, "error": "cross-origin request refused"})
@@ -741,6 +899,26 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json(200, json.load(f))
             except Exception:
                 return self._json(500, {"error": "modules list missing"})
+        if path == "/api/usage/reports":
+            _, s = self._session()
+            if not s:
+                return self._json(401, {"ok": False, "error": "Sign in first."})
+            return self._json(200, {"ok": True, "reports": list_usage_reports()})
+        if path == "/api/usage/report":
+            _, s = self._session()
+            if not s:
+                return self._json(401, {"ok": False, "error": "Sign in first."})
+            qs = parse_qs(urlsplit(self.path).query)
+            report_path = (qs.get("path") or [""])[0]
+            try:
+                content = read_usage_report(report_path)
+            except ValueError as e:
+                return self._json(400, {"ok": False, "error": str(e)})
+            except FileNotFoundError:
+                return self._json(404, {"ok": False, "error": "report not found"})
+            except Exception:
+                return self._json(500, {"ok": False, "error": "report unreadable"})
+            return self._json(200, {"ok": True, "path": report_path, "content": content})
         if path == "/api/today":
             sid, s = self._session()
             if not s:

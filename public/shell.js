@@ -17,6 +17,72 @@
     return e;
   }
 
+  // Usage analytics: only the sanitized contract (module, action class, outcome,
+  // duration bucket). No page text, notes, names or identifiers leave the page.
+  var usageModule = null;
+  var usageStartedAt = 0;
+  var usageDwellSent = false;
+  var usagePending = [];
+
+  function usageBucket(ms) {
+    if (ms < 30000) return 'lt30s';
+    if (ms < 120000) return '30s_2m';
+    if (ms < 600000) return '2m_10m';
+    return 'gt10m';
+  }
+
+  function sendUsage(module, action, outcome, bucket) {
+    try {
+      fetch(HUB + '/api/usage/event', {
+        method: 'POST',
+        credentials: 'include',
+        keepalive: true,
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify({
+          module: module,
+          action: action,
+          outcome: outcome || 'ok',
+          duration_bucket: bucket || 'none'
+        })
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  function startUsage(module) {
+    if (usageModule) return;
+    usageModule = module || location.hostname.split('.')[0] || 'intranet';
+    usageStartedAt = Date.now();
+    sendUsage(usageModule, 'module_open', 'ok', 'none');
+    var q = usagePending;
+    usagePending = [];
+    q.forEach(function (x) { sendUsage(usageModule, x[0], x[1], x[2]); });
+  }
+
+  function flushUsageDwell() {
+    if (!usageModule || usageDwellSent) return;
+    var ms = Date.now() - usageStartedAt;
+    if (ms < 5000) return;
+    usageDwellSent = true;
+    sendUsage(usageModule, 'module_dwell', 'ok', usageBucket(ms));
+  }
+
+  function fallbackModule() {
+    return location.hostname.split('.')[0] || 'intranet';
+  }
+
+  window.intranetUsage = {
+    track: function (action, opts) {
+      var outcome = (opts && opts.outcome) || 'ok';
+      var bucket = (opts && opts.bucket) || 'none';
+      if (usageModule) sendUsage(usageModule, action, outcome, bucket);
+      else usagePending.push([action, outcome, bucket]);
+    }
+  };
+  window.addEventListener('pagehide', flushUsageDwell);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') flushUsageDwell();
+  });
+
   function start() {
     var link = document.createElement('link');
     link.rel = 'stylesheet';
@@ -129,7 +195,7 @@
     fetch(HUB + '/api/modules', { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
-        if (!data || !data.groups) return;
+        if (!data || !data.groups) { startUsage(fallbackModule()); return; }
         var active = null;
         data.groups.forEach(function (g, gi) {
           if (gi) menu.appendChild(mk('span', 'ib-sep'));
@@ -147,9 +213,12 @@
         if (active) {
           ideaModule = active.name;
           ideaBtn.title = 'Send an idea about ' + active.name;
+          startUsage(active.id || active.name);
+        } else {
+          startUsage(fallbackModule());
         }
       })
-      .catch(function () {});
+      .catch(function () { startUsage(fallbackModule()); });
 
     fetch(HUB + '/api/sso/me', { cache: 'no-store', credentials: 'include' })
       .then(function (r) { return r.ok ? r.json() : null; })

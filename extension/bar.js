@@ -37,6 +37,55 @@
     return e;
   }
 
+  // Same sanitized usage contract as shell.js (counts only; no page content).
+  var usageModule = null;
+  var usageStartedAt = 0;
+  var usageDwellSent = false;
+
+  function usageBucket(ms) {
+    if (ms < 30000) return 'lt30s';
+    if (ms < 120000) return '30s_2m';
+    if (ms < 600000) return '2m_10m';
+    return 'gt10m';
+  }
+
+  function sendUsage(module, action, outcome, bucket) {
+    try {
+      fetch(HUB + '/api/usage/event', {
+        method: 'POST',
+        credentials: 'include',
+        keepalive: true,
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify({
+          module: module,
+          action: action,
+          outcome: outcome || 'ok',
+          duration_bucket: bucket || 'none'
+        })
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  function startUsage(module) {
+    if (usageModule) return;
+    usageModule = module || HOST || 'intranet';
+    usageStartedAt = Date.now();
+    sendUsage(usageModule, 'module_open', 'ok', 'none');
+  }
+
+  function flushUsageDwell() {
+    if (!usageModule || usageDwellSent) return;
+    var ms = Date.now() - usageStartedAt;
+    if (ms < 5000) return;
+    usageDwellSent = true;
+    sendUsage(usageModule, 'module_dwell', 'ok', usageBucket(ms));
+  }
+
+  window.addEventListener('pagehide', flushUsageDwell);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') flushUsageDwell();
+  });
+
   function injectStyle(id, css) {
     if (document.getElementById(id)) return;
     var s = document.createElement('style');
@@ -105,19 +154,24 @@
     fetch(HUB + '/api/modules', { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
-        if (!data || !data.groups) return;
+        if (!data || !data.groups) { startUsage(HOST); return; }
+        var active = null;
         data.groups.forEach(function (g, gi) {
           if (gi) menu.appendChild(mk('span', 'ib-sep'));
           g.items.forEach(function (m) {
             var a = mk('a', 'ib-link', m.short || m.name);
             a.href = m.href;
             a.title = m.name + (m.desc ? ' \u2014 ' + m.desc : '');
-            if (location.href.indexOf(m.href) === 0) a.className += ' active';
+            if (location.href.indexOf(m.href) === 0) {
+              a.className += ' active';
+              if (!active || m.href.length > active.href.length) active = m;
+            }
             menu.appendChild(a);
           });
         });
+        startUsage(active && (active.id || active.name) || HOST);
       })
-      .catch(function () {});
+      .catch(function () { startUsage(HOST); });
 
     fetch(HUB + '/api/sso/me', { cache: 'no-store', credentials: 'include' })
       .then(function (r) { return r.ok ? r.json() : null; })

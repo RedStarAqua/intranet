@@ -58,7 +58,8 @@ Environment variables (all optional except the workspace):
 | `INTRANET_HULY_ACCOUNTS` | `<HULY_URL>/_accounts/` | Huly accounts RPC endpoint |
 | `INTRANET_HULY_WORKSPACE` | *(required)* | the workspace url from Huly, e.g. `your-workspace` |
 | `INTRANET_APLOG` | the `ap` module's href | base URL used to triage captures |
-| `INTRANET_TZ` | `Europe/Berlin` | timezone for the today line |
+| `INTRANET_TZ` | `Europe/Berlin` | timezone for the today line and daily usage buckets |
+| `INTRANET_USAGE_DIR` | `./state/usage` | private usage state, sanitized aggregates and reports (0700) |
 | `INTRANET_SSO_STATE` | `./state/sso.json` | session store |
 | `INTRANET_CAPTURES` | `./state/captures.json` | capture inbox |
 | `INTRANET_MATRIX_URL` | *(empty)* | Matrix homeserver base URL for notifications, e.g. `https://chat.mesh.internal` |
@@ -140,9 +141,25 @@ and repaints a few app tokens (Huly, Headplane/SolidTime, Element) to the IntraN
 | GET | `/api/sso/whoami` | session | `{email, account, token, role, name}`; module servers only (browser requests get 403, no CORS) |
 | GET | `/api/capture` | session | your captures |
 | POST | `/api/idea` | session | file a module-level idea (`{where, what}`) as a Huly Platform Issue |
+| POST | `/api/usage/event` | session | record one sanitized usage event (`module`, `action`, `outcome`, `duration_bucket`); no free text |
+| GET | `/api/usage/reports` | session | list local daily/weekly usage reports |
+| GET | `/api/usage/report?path=daily/YYYY-MM-DD.md` | session | read one sanitized usage report |
 | POST | `/api/capture` | session | add one |
 | POST | `/api/capture/delete` | session | remove one of yours |
 | POST | `/api/capture/ap` | session | triage a capture into the AP Log |
+
+## Usage reports (mechanical layer)
+
+`POST /api/usage/event` accepts only a tiny allowlisted event contract: module slug, action class
+(`module_open`, `module_dwell`, `feature_used`, `flow_completed`, `error`), outcome (`ok`, `error`,
+`abort`), a coarse duration bucket, local hour and a daily-rotating HMAC pseudonym derived from the
+session email. It never stores notes, titles, names, emails, search text or raw user IDs.
+`shell.js` (and the extension bar) emit `module_open` and one coarse `module_dwell` per page visit.
+
+The nightly local rollup + dream and the weekly DeepSeek dossier live in the private deployment repo
+(`modules/usage-analytics/`), not in this public repo. They write sanitized reports under
+`state/usage/reports/`, readable at `/usage.html` (tile **Usage Reports**) through the authenticated
+endpoints above.
 
 ## License
 
