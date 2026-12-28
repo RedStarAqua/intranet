@@ -199,11 +199,22 @@
     fetch(HUB + '/api/modules', { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
-        if (!data || !data.groups) { startUsage(fallbackModule()); return; }
+        if (!data) { startUsage(fallbackModule()); return; }
+        // modules.json is a gate tree (gates -> categories -> items) plus a centre node;
+        // the bar is flat: one run of links per gate, then the centre (Chat).
+        var groups = [];
+        (data.gates || []).forEach(function (g) {
+          var items = [];
+          (g.categories || []).forEach(function (c) { (c.items || []).forEach(function (m) { items.push(m); }); });
+          groups.push({ title: g.title, items: items });
+        });
+        if (data.center) groups.push({ title: data.center.name || 'Chat', items: [data.center] });
+        if (data.groups && !groups.length) groups = data.groups;
         var active = null;
-        data.groups.forEach(function (g, gi) {
+        groups.forEach(function (g, gi) {
           if (gi) menu.appendChild(mk('span', 'ib-sep'));
           g.items.forEach(function (m) {
+            if (!m || !m.href) return;   // planned module: no page yet
             var a = mk('a', 'ib-link', m.short || m.name);
             a.href = m.href;
             a.title = m.name + (m.desc ? ' — ' + m.desc : '');

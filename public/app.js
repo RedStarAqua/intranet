@@ -1,15 +1,23 @@
 /* IntraNet Hub — the door. Module list comes from /api/modules (modules.json — same source as the shell bar). */
 const groupsEl = document.getElementById('groups');
+const gatesEl = document.getElementById('gates');
+const gateHeadEl = document.getElementById('gate-head');
+const gateTitleEl = document.getElementById('gate-title');
+const gateSubEl = document.getElementById('gate-sub');
+const crumbEl = document.getElementById('crumb');
 const emptyEl = document.getElementById('empty');
 const qEl = document.getElementById('q');
 const statusEl = document.getElementById('statusline');
 const cards = [];
+const hrefs = {};
 let todayData = null;
 let captureItems = [];
 
+// "/" is the gates screen (three doors, Chat in the middle); /gate/<id> is one gate's page
+const gateId = (location.pathname.match(/^\/gate\/([a-z0-9_-]+)\/?$/i) || [])[1] || null;
+
 function hrefOf(id) {
-  const card = cards.find(c => c.dataset.id === id);
-  return card ? card.href : '#';
+  return hrefs[id] || '#';
 }
 
 function buildTiles(groups) {
@@ -23,14 +31,15 @@ function buildTiles(groups) {
     const grid = document.createElement('div');
     grid.className = 'grid';
     for (const m of g.items) {
-      const a = document.createElement('a');
-      a.className = 'card';
-      a.href = m.href;
+      const planned = !m.href || m.status === 'planned';
+      const a = document.createElement(planned ? 'div' : 'a');
+      a.className = 'card' + (planned ? ' planned' : '');
+      if (!planned) a.href = m.href;
       a.dataset.id = m.id;
       a.dataset.search = (m.name + ' ' + (m.desc || '') + ' ' + g.title + ' ' + m.id).toLowerCase();
       a.innerHTML = '<img src="' + m.icon + '" alt="" width="30" height="30" loading="lazy">' +
         '<span><span class="name"></span><span class="desc"></span></span>' +
-        '<span class="dot" data-id="' + m.id + '" title="status unknown"></span>';
+        (planned ? '<span class="soon">planned</span>' : '<span class="dot" data-id="' + m.id + '" title="status unknown"></span>');
       a.querySelector('.name').textContent = m.name;
       a.querySelector('.desc').textContent = m.desc || '';
       grid.appendChild(a);
@@ -55,6 +64,11 @@ function applyFilter() {
     sec.style.display = any ? '' : 'none';
   }
   emptyEl.hidden = shown > 0;
+  if (!gateId) {
+    // the gates screen is the empty-query view; search results replace it while typing
+    gatesEl.hidden = !!q;
+    groupsEl.hidden = !q;
+  }
 }
 
 qEl.addEventListener('input', applyFilter);
@@ -214,10 +228,95 @@ document.getElementById('capture-form').addEventListener('submit', async (ev) =>
   } catch (e) { captureMsg('hub unreachable', false); }
 });
 
+/* --- the gates screen: three doors in a triangle, Chat at the hub --- */
+function renderGates(data) {
+  if (!gatesEl) return;
+  const gates = data.gates || [];
+  if (!gates.length) return;
+  gatesEl.innerHTML = '';
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const web = document.createElementNS(NS, 'svg');
+  web.setAttribute('class', 'gate-web');
+  web.setAttribute('viewBox', '0 0 100 100');
+  web.setAttribute('preserveAspectRatio', 'none');
+  web.setAttribute('aria-hidden', 'true');
+  // same anchor points as the .gate-N positions in style.css (top, bottom-left, bottom-right)
+  for (const [x, y] of [[50, 14], [17, 85], [83, 85]]) {
+    const l = document.createElementNS(NS, 'line');
+    l.setAttribute('x1', 50); l.setAttribute('y1', 51);
+    l.setAttribute('x2', x); l.setAttribute('y2', y);
+    web.appendChild(l);
+  }
+  gatesEl.appendChild(web);
+
+  gates.forEach((g, i) => {
+    const a = document.createElement('a');
+    a.className = 'gate gate-' + i;
+    a.href = '/gate/' + encodeURIComponent(g.id);
+    a.dataset.gate = g.id;
+    a.innerHTML = '<img class="gate-pic" src="' + g.icon + '" alt="" width="104" height="104">' +
+      '<span class="gate-name"></span>' +
+      (g.desc ? '<span class="gate-desc"></span>' : '');
+    a.querySelector('.gate-name').textContent = g.title;
+    if (g.desc) a.querySelector('.gate-desc').textContent = g.desc;
+    gatesEl.appendChild(a);
+  });
+
+  const c = data.center;
+  if (c && c.href) {
+    const a = document.createElement('a');
+    a.className = 'gate-center';
+    a.href = c.href;
+    a.title = c.desc || c.name;
+    a.innerHTML = '<img class="gate-pic" src="' + c.icon + '" alt="" width="76" height="76"><span class="gate-name"></span>';
+    a.querySelector('.gate-name').textContent = c.name || 'Chat';
+    gatesEl.appendChild(a);
+  }
+  gatesEl.hidden = false;
+}
+
+function initPage(data) {
+  const gates = data.gates || [];
+  for (const g of gates) {
+    for (const c of g.categories || []) {
+      for (const m of c.items || []) if (m.id && m.href) hrefs[m.id] = m.href;
+    }
+  }
+  if (data.center && data.center.id && data.center.href) hrefs[data.center.id] = data.center.href;
+
+  if (gateId) {
+    const gate = gates.find(g => g.id === gateId);
+    if (gate) {
+      document.title = gate.title + ' · IntraNet';
+      qEl.placeholder = 'Search in ' + gate.title;
+      if (crumbEl) crumbEl.hidden = false;
+      if (gateHeadEl) {
+        gateHeadEl.hidden = false;
+        gateTitleEl.textContent = gate.title;
+        gateSubEl.textContent = gate.desc || '';
+      }
+      const lead = document.querySelector('.lead');
+      if (lead) lead.hidden = true;
+      buildTiles((gate.categories || []).map(c => ({ title: c.title, items: c.items || [] })));
+      groupsEl.hidden = false;
+      return;
+    }
+  }
+
+  // home: the gates screen; the same modules feed the search results that replace it while typing
+  buildTiles(gates.map(g => ({
+    title: g.title,
+    items: (g.categories || []).flatMap(c => c.items || [])
+  })));
+  renderGates(data);
+  groupsEl.hidden = true;
+}
+
 (async () => {
   try {
     const r = await fetch('/api/modules', { cache: 'no-store' });
-    if (r.ok) buildTiles((await r.json()).groups || []);
+    if (r.ok) initPage(await r.json());
   } catch (e) {}
   applyFilter();
   loadStatus();

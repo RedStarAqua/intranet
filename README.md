@@ -89,17 +89,33 @@ and the internal names work with no public DNS and no certificate transparency e
 
 ```json
 {
-  "groups": [
+  "gates": [
     {
-      "title": "Your work",
-      "items": [
-        {"id": "ap", "name": "AP Log", "short": "AP", "desc": "Log and track action points",
-         "href": "https://home.mesh.internal/ap/", "icon": "/icons/ap.svg"}
+      "id": "operations",
+      "title": "Operations",
+      "desc": "Your work: action points, meetings, logs",
+      "icon": "/icons/gate-operations.svg",
+      "categories": [
+        {
+          "title": "Daily",
+          "items": [
+            {"id": "ap", "name": "AP Log", "short": "AP", "desc": "Log and track action points",
+             "href": "https://home.mesh.internal/ap/", "icon": "/icons/ap.svg"}
+          ]
+        }
       ]
     }
-  ]
+  ],
+  "center": {"id": "chat", "name": "Chat", "short": "Chat", "desc": "Matrix — Element",
+             "href": "https://element.mesh.internal/", "icon": "/icons/chat.svg"}
 }
 ```
+
+The hub is a triangle: three gates (array order is the position on screen: top,
+bottom-left, bottom-right) around a centre node (Chat). `/` draws the gates screen;
+`/gate/<id>` is one gate's page, its categories as groups of tiles. An item without
+`href` (or with `"status": "planned"`) renders as a dashed, non-clickable card. The
+shell bar flattens gates → categories into one run of links per gate, then the centre node.
 
 The `id`s `ap` and `time` are special: the today line and capture triage read their `href`s.
 

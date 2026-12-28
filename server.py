@@ -92,6 +92,18 @@ def _usage_hmac_key():
     return key.encode("utf-8")
 
 
+def iter_modules(data):
+    """Every module in modules.json: gate -> category -> items, plus the centre node."""
+    for gate in data.get("gates", []) or []:
+        for cat in gate.get("categories", []) or []:
+            for item in cat.get("items", []) or []:
+                if isinstance(item, dict):
+                    yield item
+    center = data.get("center")
+    if isinstance(center, dict):
+        yield center
+
+
 def _usage_module_allowlist():
     """Known module ids from modules.json (+ host fallbacks); None if unreadable."""
     try:
@@ -100,18 +112,15 @@ def _usage_module_allowlist():
     except Exception:
         return None
     ids = set()
-    for group in data.get("groups", []) or []:
-        for item in group.get("items", []) or []:
-            if not isinstance(item, dict):
-                continue
-            raw = str(item.get("id") or "").strip().lower()
-            slug = re.sub(r"[^a-z0-9_-]+", "-", raw).strip("-_")[:40]
-            if slug:
-                ids.add(slug)
-            href = str(item.get("href") or "")
-            host = urlsplit(href).hostname or ""
-            if host:
-                ids.add(host.split(".")[0])
+    for item in iter_modules(data):
+        raw = str(item.get("id") or "").strip().lower()
+        slug = re.sub(r"[^a-z0-9_-]+", "-", raw).strip("-_")[:40]
+        if slug:
+            ids.add(slug)
+        href = str(item.get("href") or "")
+        host = urlsplit(href).hostname or ""
+        if host:
+            ids.add(host.split(".")[0])
     if not ids:
         return None
     ids.update({"hub", "intranet", "usage"})
@@ -334,15 +343,14 @@ def _load_modules():
         with open(MODULES_FILE) as f:
             return json.load(f)
     except Exception:
-        return {"groups": []}
+        return {"gates": []}
 
 
 MODULES = _load_modules()
 # id -> href, straight from modules.json: the same file the tiles and the shell bar read
 SERVICES = {
     m["id"]: m["href"]
-    for g in MODULES.get("groups", [])
-    for m in g.get("items", [])
+    for m in iter_modules(MODULES)
     if m.get("id") and m.get("href")
 }
 if not APLOG_BASE:
@@ -946,6 +954,10 @@ class Handler(SimpleHTTPRequestHandler):
             if not s:
                 return self._json(401, {"error": "no session"}, cors=False)
             return self._json(200, {"email": s.get("email"), "account": s.get("account"), "token": s.get("token"), "role": s.get("role"), "name": s.get("name")}, cors=False)
+        if path.startswith("/gate/"):
+            # one page per gate: the hub page itself decides by path what to render
+            self.path = "/index.html"
+            return super().do_GET()
         return super().do_GET()
 
     def log_message(self, fmt, *args):

@@ -151,3 +151,65 @@ dialog.signin button.ghost { background: none; border: 1px solid #303b34; color:
   .clist li { flex-wrap: wrap; }
   .clist .ctext { flex-basis: 100%; }
 }
+
+/* --- gates screen: three doors in a triangle, Chat at the hub (2026-12-28) --- */
+.gates { position: relative; width: 100%; max-width: 640px; height: 460px; margin: 0 auto 6px; }
+.gates[hidden] { display: none; }
+.gate-web { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.gate-web line { stroke: #303b34; stroke-width: 1; vector-effect: non-scaling-stroke; }
+
+.gate, .gate-center {
+  position: absolute; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  text-decoration: none; color: #e9eee9;
+}
+.gate { gap: 8px; width: 200px; }
+.gate-0 { left: 50%; top: 18%; }
+.gate-1 { left: 17%; top: 83%; }
+.gate-2 { left: 83%; top: 83%; }
+.gate-pic {
+  display: block; width: 104px; height: 104px; border-radius: 24px;
+  transition: transform .16s ease;
+}
+.gate-name { font-size: 18px; font-weight: 600; letter-spacing: .01em; }
+.gate-desc { max-width: 190px; color: #96a399; font-size: 12.5px; line-height: 1.3; }
+.gate:hover .gate-name, .gate:focus-visible .gate-name { color: #59b79c; }
+
+.gate-center { top: 51%; left: 50%; gap: 5px; color: #96a399; }
+.gate-center .gate-pic { width: 76px; height: 76px; border-radius: 18px; }
+.gate-center .gate-name { font-size: 13px; font-weight: 500; }
+
+.gate:hover .gate-pic, .gate:focus-visible .gate-pic,
+.gate-center:hover .gate-pic, .gate-center:focus-visible .gate-pic { transform: translateY(-2px); }
+.gate:focus-visible, .gate-center:focus-visible { outline: none; }
+.gate:focus-visible .gate-pic, .gate-center:focus-visible .gate-pic { box-shadow: 0 0 0 2px rgba(89,183,156,.45); }
+
+/* one page per gate */
+.crumb { margin: 20px 0 0; font-size: 13px; }
+.crumb[hidden], .gate-head[hidden] { display: none; }
+.crumb a { color: #96a399; text-decoration: none; }
+.crumb a:hover { color: #59b79c; }
+.gate-head { margin: 6px 0 26px; }
+.gate-head h2 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.01em; }
+.gate-sub { margin: 4px 0 0; color: #96a399; font-size: 15px; }
+
+/* planned module: a dashed card, not a link yet */
+.card.planned { border-style: dashed; opacity: .62; cursor: default; }
+.card.planned:hover { border-color: #303b34; background: #1d2420; }
+.card .soon {
+  position: absolute; top: 12px; right: 12px;
+  font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: .12em; text-transform: uppercase; color: #6f7d73;
+}
+
+@media (max-width: 560px) {
+  .gates { height: 400px; }
+  .gate-pic { width: 88px; height: 88px; border-radius: 20px; }
+  .gate-center .gate-pic { width: 60px; height: 60px; border-radius: 15px; }
+  .gate-name { font-size: 16px; }
+  .gate-desc { display: none; }
+  .gate-0 { top: 16%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gate-pic { transition: none; }
+}
