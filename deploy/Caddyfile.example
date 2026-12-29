@@ -6,7 +6,11 @@
 
 intranet.mesh.internal {
     tls internal
-    reverse_proxy 127.0.0.1:8900
+    # overwrite the client IP headers instead of appending to a client-supplied value
+    reverse_proxy 127.0.0.1:8900 {
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+    }
 }
 
 # A module host that is plain static files.

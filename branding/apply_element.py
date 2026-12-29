@@ -6,8 +6,8 @@ br = os.path.join(root, "branding")
 os.makedirs(br, exist_ok=True)
 # unpack tar to branding (already unpacked by shell before this script? do it here via tarfile)
 import tarfile
-with tarfile.open(os.environ.get("ELEMENT_BRANDING_TGZ", "/tmp/el-branding.tgz")) as tf:
-    tf.extractall(br, filter="data")  # refuse absolute paths, links and traversal members
+with tarfile.open(os.environ.get("ELEMENT_BRANDING_TGZ", "/tmp/el-branding.tgz")) as tf:  # nosec B108  # nosemgrep (operator archive path; extractall uses filter=data)
+    tf.extractall(br, filter="data")  # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal - filter=data refuses traversal members
 
 for f in ["config.json", "index.html", "manifest.json"]:
     src = os.path.join(root, f)

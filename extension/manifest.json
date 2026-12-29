@@ -6,11 +6,11 @@
   "content_scripts": [
     {
       "matches": [
-        "https://platform.mesh.internal/*",
-        "https://time.mesh.internal/*",
-        "https://budget.mesh.internal/*",
-        "https://element.mesh.internal/*",
-        "https://admin.mesh.internal/*"
+        "https://platform.__HUB_DOMAIN__/*",
+        "https://time.__HUB_DOMAIN__/*",
+        "https://budget.__HUB_DOMAIN__/*",
+        "https://element.__HUB_DOMAIN__/*",
+        "https://admin.__HUB_DOMAIN__/*"
       ],
       "js": [
         "bar.js"
@@ -25,7 +25,7 @@
         "shell.css"
       ],
       "matches": [
-        "https://*.mesh.internal/*"
+        "https://*.__HUB_DOMAIN__/*"
       ]
     }
   ]

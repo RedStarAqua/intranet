@@ -15,9 +15,24 @@ Environment=INTRANET_SSO_DOMAIN=mesh.internal
 Environment=INTRANET_HULY_URL=https://platform.mesh.internal
 Environment=INTRANET_HULY_WORKSPACE=your-workspace
 Environment=INTRANET_TZ=Europe/Berlin
+Environment=INTRANET_ENV_FILE=/etc/intranet-hub.env
+Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 /srv/intranet-hub/server.py
 Restart=on-failure
 RestartSec=3
+
+# Sandboxing: the hub only needs its own tree, its state dir and the network.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/srv/intranet-hub/state
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

@@ -36,10 +36,12 @@ The examples use `mesh.internal` as the internal domain. Swap in your own.
   brand (links to the hub), the module links, the signed-in name. `shell.css` carries the look.
 - **A shared session.** `POST /api/sso/login` signs in through Huly's accounts RPC, then sets
   an `intranet_sso` cookie on your internal domain. A module's **server** calls
-  `GET /api/sso/whoami` with that cookie to learn who this is (whoami refuses browser
-  requests and sends no CORS headers, since its reply carries the Huly workspace token).
-  The cookie is HttpOnly, Secure, SameSite=Lax. State-changing POSTs are same-origin
-  guarded (Origin / Sec-Fetch-Site must match the hub host).
+  `GET /api/sso/whoami` (identity) and `GET /api/sso/token` (Huly workspace token handoff)
+  with that cookie plus the `X-Intranet-Server-Auth` shared secret; both refuse browsers and
+  send no CORS headers. The cookie is HttpOnly, Secure, SameSite=Lax. State-changing POSTs
+  are same-origin guarded: the hub's own origin for general endpoints, and the explicit
+  `INTRANET_ALLOWED_ORIGINS` list for the cross-module endpoints (`/api/idea`,
+  `/api/usage/event`). Cross-origin CORS mirrors the same allowlist.
 - **The today line.** `GET /api/today` aggregates overdue/due APs (from the AP Log module)
   and tracked time (from SolidTime) for the signed-in person.
 - **Capture inbox.** `POST /api/capture` takes a one-line note under the session; notes can be
@@ -65,6 +67,10 @@ Environment variables (all optional except the workspace):
 | `INTRANET_MATRIX_URL` | *(empty)* | Matrix homeserver base URL for notifications, e.g. `https://chat.mesh.internal` |
 | `INTRANET_MATRIX_ROOM` | *(empty)* | room ID that receives notifications (capture additions) |
 | `INTRANET_MATRIX_TOKEN` | *(empty)* | access token for the notification bot account |
+| `INTRANET_ALLOWED_ORIGINS` | `https://intranet.<SSO_DOMAIN>` | comma-separated exact origins allowed for cross-module CORS and the `/api/idea` + `/api/usage/event` CSRF guard (e.g. `https://home.mesh.internal,https://platform.mesh.internal,…`) |
+| `INTRANET_SERVER_SECRET` | *(required for whoami/token)* | shared secret module servers send as `X-Intranet-Server-Auth`; unset refuses all module-server calls |
+| `INTRANET_USAGE_ANALYTICS` | `on` | set to `off` to disable `/api/usage/event` recording |
+| `INTRANET_ENV_FILE` | *(empty)* | optional path to the env file; the hub refuses to start if it is group- or world-readable |
 
 Two optional files:
 
@@ -125,16 +131,20 @@ The `id`s `ap` and `time` are special: the today line and capture triage read th
 <script src="https://intranet.mesh.internal/shell.js" defer></script>
 ```
 
-`shell.js` fetches `/api/modules` and `/api/sso/me` from the hub (CORS is allowed for hosts
-under the SSO domain), inserts the bar and marks the page with `data-ib-host="<host>"` so the
-CSS can fix layout per app.
+`shell.js` fetches `/api/modules` and `/api/sso/me` from the hub (CORS and the cross-module
+CSRF guard only allow the exact origins listed in `INTRANET_ALLOWED_ORIGINS`), inserts the
+bar and marks the page with `data-ib-host="<host>"` so the CSS can fix layout per app.
 
 ## The extension
 
-`extension/` is an unpacked Manifest V3 Chromium extension. Edit `manifest.json`'s `matches`
-and `bar.js`'s `HUB` for your domain, then load it into a dedicated Chromium profile:
+`extension/` is an unpacked Manifest V3 Chromium extension. The checked-in sources carry
+`__HUB_HOST__` / `__HUB_DOMAIN__` placeholders; build a concrete copy with your own names and
+load it into a dedicated Chromium profile:
 
 ```sh
+sh extension/build.sh intranet.example.org example.org   # default outdir ~/.local/share/intranet-bar-ext
+
+sh
 chromium --app=https://intranet.mesh.internal/ \
   --load-extension="$HOME/.local/share/intranet-bar-ext" \
   --user-data-dir="$HOME/.config/chromium-intranet"
@@ -154,7 +164,8 @@ and repaints a few app tokens (Huly, Headplane/SolidTime, Element) to the IntraN
 | POST | `/api/sso/login` | none | `{email, password, code?}` → sets the cookie |
 | POST | `/api/sso/logout` | session | clears the cookie |
 | GET | `/api/sso/me` | session | `{email, name, role}` |
-| GET | `/api/sso/whoami` | session | `{email, account, token, role, name}`; module servers only (browser requests get 403, no CORS) |
+| GET | `/api/sso/whoami` | session + server secret | `{email, account, role, name}`; module servers only (`X-Intranet-Server-Auth`, no CORS, never a token) |
+| GET | `/api/sso/token` | session + server secret | `{token}` — the Huly workspace token handoff; module servers only (no CORS) |
 | GET | `/api/capture` | session | your captures |
 | POST | `/api/idea` | session | file a module-level idea (`{where, what}`) as a Huly Platform Issue |
 | POST | `/api/usage/event` | session | record one sanitized usage event (`module`, `action`, `outcome`, `duration_bucket`); no free text |
@@ -171,6 +182,14 @@ and repaints a few app tokens (Huly, Headplane/SolidTime, Element) to the IntraN
 `abort`), a coarse duration bucket, local hour and a daily-rotating HMAC pseudonym derived from the
 session email. It never stores notes, titles, names, emails, search text or raw user IDs.
 `shell.js` (and the extension bar) emit `module_open` and one coarse `module_dwell` per page visit.
+
+**Privacy note.** The events are pseudonymous: the only identifier is 16 hex characters of an
+HMAC over `day|email`, keyed by a per-install secret in `state/usage/.hmac-key` (mode 0600).
+Because the key input changes daily, the identifier cannot be correlated across days. Raw
+events are kept for 30 days and then pruned by the local rollup; the rollup drops the
+pseudonym and applies per-module k-anonymity (default k=3) before aggregated reports are kept.
+Purpose: to see which modules are actually used and where flows stall. Set
+`INTRANET_USAGE_ANALYTICS=off` to disable event recording entirely.
 
 The nightly local rollup + dream and the weekly DeepSeek dossier live in the private deployment repo
 (`modules/usage-analytics/`), not in this public repo. They write sanitized reports under

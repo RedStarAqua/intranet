@@ -1,0 +1,3 @@
+# IntraNet hub runtime dependencies.
+# The hub is standard-library only (no third-party Python packages); this file exists so
+# dependency auditing (pip-audit / Dependabot) has an explicit manifest.

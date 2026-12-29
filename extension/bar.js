@@ -7,7 +7,7 @@
   if (window.__intranetBarInjected) return;
   window.__intranetBarInjected = true;
 
-  var HUB = 'https://intranet.mesh.internal';
+  var HUB = 'https://__HUB_HOST__';
   var BAR_H = 34;
   var HOST = location.hostname.split('.')[0];
 

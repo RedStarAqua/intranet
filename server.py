@@ -54,6 +54,17 @@ _usage_lock = threading.Lock()
 # --- shared session (rail 3) -------------------------------------------------
 SSO_COOKIE = "intranet_sso"
 SSO_DOMAIN = os.environ.get("INTRANET_SSO_DOMAIN", "mesh.internal")
+# Exact-match origin allowlist for cross-module hub calls (CORS + CSRF guard).
+# The module pages live on sibling hosts (home/library/platform/time/budget/element/admin),
+# so they are enumerated explicitly instead of trusting every *.mesh.internal subdomain.
+ALLOWED_ORIGINS = {
+    o.strip().rstrip("/")
+    for o in os.environ.get("INTRANET_ALLOWED_ORIGINS", "").split(",")
+    if o.strip()
+} or {"https://intranet." + SSO_DOMAIN}
+# Shared secret for module-server -> hub calls (whoami / token handoff). Never sent to browsers.
+SERVER_AUTH_SECRET = os.environ.get("INTRANET_SERVER_SECRET", "")
+USAGE_ENABLED = os.environ.get("INTRANET_USAGE_ANALYTICS", "on").strip().lower() not in ("0", "off", "false", "no")
 SSO_TTL = 14 * 24 * 3600
 SSO_STATE = os.environ.get("INTRANET_SSO_STATE", os.path.join(HERE, "state", "sso.json"))
 HULY_URL = os.environ.get("INTRANET_HULY_URL", "https://platform.mesh.internal")
@@ -61,6 +72,16 @@ HULY_ACCOUNTS = os.environ.get("INTRANET_HULY_ACCOUNTS", HULY_URL.rstrip("/") + 
 HULY_WORKSPACE = os.environ.get("INTRANET_HULY_WORKSPACE", "")
 
 _sso_lock = threading.Lock()
+
+# Refuse to start when the environment file (INTRANET_ENV_FILE) is group- or world-readable:
+# it carries the Huly workspace secret, the Matrix bot token and the module-server secret.
+_ENV_FILE = os.environ.get("INTRANET_ENV_FILE", "")
+if _ENV_FILE and os.path.exists(_ENV_FILE):
+    try:
+        if os.stat(_ENV_FILE).st_mode & 0o077:
+            raise SystemExit("intranet-hub: refusing to start: %s is group/world accessible" % _ENV_FILE)
+    except OSError:
+        pass
 
 
 def _ensure_parent(path):
@@ -258,7 +279,7 @@ def matrix_notify(text):
     })
     try:
         ctx = HULY_CTX if MATRIX_URL.startswith("https://") else None
-        with urlopen(req, timeout=4, context=ctx) as r:
+        with urlopen(req, timeout=4, context=ctx) as r:  # nosec B310  # nosemgrep (operator-configured internal URL)
             return r.status == 200
     except Exception:
         return False
@@ -303,7 +324,7 @@ def huly_rpc(method, params, token=None):
         headers["Authorization"] = "Bearer " + token
     req = Request(HULY_ACCOUNTS, data=body, headers=headers)
     try:
-        with urlopen(req, timeout=20, context=HULY_CTX) as r:
+        with urlopen(req, timeout=20, context=HULY_CTX) as r:  # nosec B310  # nosemgrep (operator-configured internal URL)
             data = json.loads(r.read().decode())
     except HTTPError as e:
         raise HulyError("http:%s" % e.code)
@@ -374,7 +395,7 @@ _cache = {"at": 0.0, "data": None}
 def probe(url):
     try:
         req = Request(url, headers={"User-Agent": "intranet-hub-status/1"})
-        with urlopen(req, timeout=4, context=CTX) as r:
+        with urlopen(req, timeout=4, context=CTX) as r:  # nosec B310  # nosemgrep (operator-configured internal URL)
             return r.status < 500
     except HTTPError as e:
         return e.code < 500
@@ -408,7 +429,7 @@ def fmt_dur(secs):
 
 def _get_json(url, headers=None, timeout=8):
     req = Request(url, headers=headers or {})
-    with urlopen(req, timeout=timeout, context=CTX) as r:
+    with urlopen(req, timeout=timeout, context=CTX) as r:  # nosec B310  # nosemgrep (operator-configured internal URL)
         return json.loads(r.read().decode())
 
 
@@ -544,7 +565,7 @@ def _post_json(url, obj, headers=None, timeout=15):
     h = {"Content-Type": "application/json", "Accept": "application/json"}
     h.update(headers or {})
     req = Request(url, data=data, headers=h)
-    with urlopen(req, timeout=timeout, context=CTX) as r:
+    with urlopen(req, timeout=timeout, context=CTX) as r:  # nosec B310  # nosemgrep (operator-configured internal URL)
         return json.loads(r.read().decode())
 
 
@@ -619,25 +640,17 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*a, directory=WEB, **kw)
 
     def _cors(self):
-        """Echo the Origin for our own mesh hosts — module pages call /api/sso/me cross-origin."""
-        origin = self.headers.get("Origin") or ""
-        try:
-            u = urlsplit(origin)
-            port = u.port
-        except ValueError:
+        """Exact-match CORS: only origins listed in INTRANET_ALLOWED_ORIGINS get ACAO.
+
+        Module pages call /api/sso/me, /api/usage/event and /api/idea cross-origin, so their
+        hosts are enumerated explicitly instead of trusting any *.mesh.internal subdomain."""
+        origin = (self.headers.get("Origin") or "").strip().rstrip("/")
+        if origin not in ALLOWED_ORIGINS:
             return {}
-        host = (u.hostname or "").lower()
-        if u.scheme != "https" or not (host == SSO_DOMAIN or host.endswith("." + SSO_DOMAIN)):
-            return {}
-        if not all(ch.isalnum() or ch in "-." for ch in host):
-            return {}
-        # Rebuild from the validated parts instead of echoing the raw header (CodeQL
-        # py/http-response-splitting): no CR/LF or attacker-chosen bytes reach a header.
-        # CodeQL's py/http-response-splitting sanitiser is an explicit newline strip;
-        # keep the replace literals inline so the query recognises it.
-        allowed = ("https://" + host + ((":{}".format(port)) if port else "")).replace("\r", "").replace("\n", "")
+        # The value comes from the configured allowlist, not from the request; still strip
+        # newlines inline so static analysers (py/http-response-splitting) see the guard.
         return {
-            "Access-Control-Allow-Origin": allowed,
+            "Access-Control-Allow-Origin": origin.replace("\r", "").replace("\n", ""),
             "Access-Control-Allow-Credentials": "true",
             "Vary": "Origin",
         }
@@ -720,20 +733,16 @@ class Handler(SimpleHTTPRequestHandler):
         return True
 
     def _origin_mesh_ok(self):
-        """CSRF guard for cross-module hub calls: allow same-host and *.mesh.internal origins."""
+        """CSRF guard for cross-module hub calls: Origin must exactly match INTRANET_ALLOWED_ORIGINS.
+
+        Used by /api/idea and /api/usage/event, which module pages call from sibling hosts.
+        A wildcard *.mesh.internal match was the F-01 finding: any internal subdomain (or a
+        subdomain takeover) could POST with the victim's session cookie. The allowlist is
+        configured explicitly; a browser Origin not on it is refused. Non-browser callers
+        send no Origin and pass here (they still need a session cookie)."""
         origin = self.headers.get("Origin")
         if origin:
-            try:
-                u = urlsplit(origin)
-                host = (u.hostname or "").lower()
-            except ValueError:
-                return False
-            req_host = (self.headers.get("Host") or "").split(":")[0].lower()
-            if u.scheme != "https" or not host:
-                return False
-            if not all(ch.isalnum() or ch in "-." for ch in host):
-                return False
-            if not (host == req_host or host == SSO_DOMAIN or host.endswith("." + SSO_DOMAIN)):
+            if origin.strip().rstrip("/") not in ALLOWED_ORIGINS:
                 return False
         sfs = self.headers.get("Sec-Fetch-Site")
         if sfs and sfs not in ("same-origin", "same-site", "none"):
@@ -741,19 +750,16 @@ class Handler(SimpleHTTPRequestHandler):
         return True
 
     def _server_only(self):
-        """True for non-browser callers (module servers): no browser fetch metadata.
+        """True only for a caller that presents the module-server shared secret.
 
-        Sec-Fetch-Mode is deliberately NOT checked: Node's fetch() sends
-        "sec-fetch-mode: cors" even without a browser. Browsers always add
-        Sec-Fetch-Site and Sec-Fetch-Dest (and Origin/Referer on cross-site calls),
-        which Node/curl do not.
-        """
-        return not (
-            self.headers.get("Origin")
-            or self.headers.get("Referer")
-            or self.headers.get("Sec-Fetch-Site")
-            or self.headers.get("Sec-Fetch-Dest")
-        )
+        Replaces the old header-absence heuristic (F-02): omitting Origin/Referer/
+        Sec-Fetch-* is trivial for any non-browser client. Module servers send
+        `X-Intranet-Server-Auth: <INTRANET_SERVER_SECRET>`; the comparison is constant-time,
+        and an unset secret refuses everyone."""
+        if not SERVER_AUTH_SECRET:
+            return False
+        supplied = self.headers.get("X-Intranet-Server-Auth", "")
+        return hmac.compare_digest(supplied.encode("utf-8"), SERVER_AUTH_SECRET.encode("utf-8"))
 
     def do_POST(self):
         path = self.path.split("?")[0]
@@ -814,6 +820,8 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/usage/event":
             if not self._origin_mesh_ok():
                 return self._json(403, {"ok": False, "error": "cross-origin request refused"})
+            if not USAGE_ENABLED:
+                return self._json(200, {"ok": True, "disabled": True})
             _, s = self._session()
             if not s:
                 return self._json(401, {"ok": False, "error": "Sign in first."})
@@ -846,7 +854,7 @@ class Handler(SimpleHTTPRequestHandler):
                 headers={"Content-Type": "application/json", "Cookie": "%s=%s" % (SSO_COOKIE, sid)},
             )
             try:
-                with urlopen(req, timeout=25, context=CTX) as r:
+                with urlopen(req, timeout=25, context=CTX) as r:  # nosec B310  # nosemgrep (operator-configured internal URL)
                     data = json.loads(r.read().decode("utf-8") or "{}")
                 return self._json(200, data)
             except HTTPError as e:
@@ -950,15 +958,22 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(401, {"signedIn": False})
             return self._json(200, {"signedIn": True, "email": s.get("email"), "name": s.get("name"), "role": s.get("role")})
         if path == "/api/sso/whoami":
-            # Module-server handoff only: carries the Huly workspace token, so browser pages
-            # (which always send fetch metadata) must never be able to read it, and the
-            # response is served without CORS headers.
+            # Module-server only (shared secret, no CORS): identity claim, never a token.
             if not self._server_only():
                 return self._json(403, {"error": "whoami is for module servers"}, cors=False)
             _, s = self._session()
             if not s:
                 return self._json(401, {"error": "no session"}, cors=False)
-            return self._json(200, {"email": s.get("email"), "account": s.get("account"), "token": s.get("token"), "role": s.get("role"), "name": s.get("name")}, cors=False)
+            return self._json(200, {"email": s.get("email"), "account": s.get("account"), "role": s.get("role"), "name": s.get("name")}, cors=False)
+        if path == "/api/sso/token":
+            # Module-server only (shared secret, no CORS): the Huly workspace token handoff.
+            # Browsers never hold the shared secret, so this never reaches the browser channel.
+            if not self._server_only():
+                return self._json(403, {"error": "token handoff is for module servers"}, cors=False)
+            _, s = self._session()
+            if not s:
+                return self._json(401, {"error": "no session"}, cors=False)
+            return self._json(200, {"token": s.get("token")}, cors=False)
         if path.startswith("/gate/"):
             # one page per gate: the hub page itself decides by path what to render
             self.path = "/index.html"
