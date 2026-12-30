@@ -1,10 +1,10 @@
 /* IntraNet shell service worker. Keeps the hub loadable offline; /api/* is never cached. */
-const CACHE = 'intranet-shell-v1';
+const CACHE = 'intranet-shell-v2';
 const ASSETS = [
   '/',
   '/index.html',
-  '/app.js?v=5',
-  '/style.css?v=5',
+  '/app.js',
+  '/style.css',
   '/shell.css',
   '/shell.js',
   '/icon.svg',
