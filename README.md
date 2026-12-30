@@ -218,3 +218,9 @@ endpoints above.
 AGPL-3.0-or-later. See `LICENSE`.
 
 Banner and social preview art live in `assets/`, rendered by `branding/make_github_assets.py`.
+
+## Local pre-commit hook
+
+Tracked at `.githooks/pre-commit`; activate once per clone with `git config core.hooksPath .githooks`.
+It refuses staged secret-looking filenames and runs `gitleaks protect --staged` when gitleaks is installed.
+

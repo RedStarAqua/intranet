@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# IntraNet pre-commit guard — adapted from the .pre-commit-config.ai-repo-safety pattern.
+# Blocks secret-looking filenames, then runs gitleaks on the staged diff when gitleaks is installed.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+mapfile -t bad < <(
+  git diff --cached --name-only --diff-filter=ACMR     | grep -Ei '(^|/)(\.env($|\.)|\.env\..+|.*\.(pem|key|p12|pfx|kdbx|age)|.*secret.*|id_(rsa|ed25519|ecdsa)$)'     | grep -Ev '(^|/)(\.env\.example|env\.example)$' || true
+)
+if ((${#bad[@]})); then
+  echo "pre-commit: refusing secret-looking file(s):" >&2
+  for f in "${bad[@]}"; do echo "  $f" >&2; done
+  echo "Rename the file or commit with --no-verify if truly intended." >&2
+  exit 1
+fi
+
+if command -v gitleaks >/dev/null 2>&1; then
+  if [ -f .gitleaks.toml ]; then
+    gitleaks protect --staged --redact --no-banner --config .gitleaks.toml
+  else
+    gitleaks protect --staged --redact --no-banner
+  fi
+fi
