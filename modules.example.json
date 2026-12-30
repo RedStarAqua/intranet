@@ -64,8 +64,8 @@
               "name": "Congress & General Assembly",
               "short": "Congress",
               "desc": "Quarterly assemblies, reports, votes",
-              "icon": "/icons/congress.svg",
-              "status": "planned"
+              "href": "https://home.mesh.internal/congress/",
+              "icon": "/icons/congress.svg"
             }
           ]
         }
