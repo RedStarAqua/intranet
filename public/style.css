@@ -145,8 +145,10 @@ dialog.signin button.ghost { background: none; border: 1px solid #303b34; color:
   display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #303b34;
   border-radius: 10px; background: #1d2420; font-size: 14px;
 }
+.clist li.pending { border-style: dashed; }
 .clist .ctext { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .clist .cage { color: #6f7d73; font-size: 12px; white-space: nowrap; }
+.clist .cqueued { color: #d9b86c; font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; }
 .clist select.cproj {
   background: #151a17; color: #96a399; border: 1px solid #303b34; border-radius: 7px;
   font: inherit; font-size: 12px; padding: 4px 6px;

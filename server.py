@@ -899,10 +899,26 @@ class Handler(SimpleHTTPRequestHandler):
             text = str(b.get("text") or "").strip()[:2000]
             if not text:
                 return self._json(400, {"ok": False, "error": "Nothing to capture."})
-            item = {"id": secrets.token_hex(6), "by": s.get("email"), "text": text, "at": int(time.time()), "status": "new"}
+            op_id = str(b.get("op_id") or "").strip()
+            if op_id and not re.match(r"^[A-Za-z0-9_-]{8,80}$", op_id):
+                return self._json(400, {"ok": False, "error": "Invalid outbox id."})
+            try:
+                client_at = int(b.get("client_at") or 0)
+            except (TypeError, ValueError):
+                client_at = 0
+            now = int(time.time())
+            item = {"id": secrets.token_hex(6), "by": s.get("email"), "text": text, "at": now, "status": "new"}
+            if op_id:
+                item["op_id"] = op_id
+            if client_at and now - 30 * 86400 <= client_at <= now + 300:
+                item["capturedAt"] = client_at
             with _cap_lock:
                 data = _load_captures()
                 items = data.setdefault("items", [])
+                if op_id:
+                    existing = next((i for i in items if isinstance(i, dict) and i.get("by") == s.get("email") and i.get("op_id") == op_id), None)
+                    if existing:
+                        return self._json(200, {"ok": True, "item": existing, "duplicate": True})
                 if sum(1 for i in items if isinstance(i, dict) and i.get("by") == s.get("email")) >= CAPTURE_PER_USER_MAX:
                     return self._json(429, {"ok": False, "error": "Capture limit reached, triage or delete some first."})
                 items = _prune_captures(items, item["at"])

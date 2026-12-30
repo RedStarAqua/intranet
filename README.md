@@ -45,7 +45,10 @@ The examples use `mesh.internal` as the internal domain. Swap in your own.
 - **The today line.** `GET /api/today` aggregates overdue/due APs (from the AP Log module)
   and tracked time (from SolidTime) for the signed-in person.
 - **Capture inbox.** `POST /api/capture` takes a one-line note under the session; notes can be
-  triaged into the AP Log with `POST /api/capture/ap`.
+  triaged into the AP Log with `POST /api/capture/ap`. The hub page also carries a Phase 0
+  offline outbox: captures queue in IndexedDB when the hub is unreachable and flush later with
+  an idempotent `op_id`. A service worker caches the hub shell so it can open offline; `/api/*`
+  is never cached.
 
 ## Configure
 
@@ -172,7 +175,7 @@ and repaints a few app tokens (Huly, Headplane/SolidTime, Element) to the IntraN
 | POST | `/api/usage/event` | session | record one sanitized usage event (`module`, `action`, `outcome`, `duration_bucket`); no free text |
 | GET | `/api/usage/reports` | session | list local daily/weekly usage reports |
 | GET | `/api/usage/report?path=daily/YYYY-MM-DD.md` | session | read one sanitized usage report |
-| POST | `/api/capture` | session | add one |
+| POST | `/api/capture` | session | add one (`text`; optional `op_id` for idempotent outbox retries, `client_at` epoch) |
 | POST | `/api/capture/delete` | session | remove one of yours |
 | POST | `/api/capture/ap` | session | triage a capture into the AP Log |
 

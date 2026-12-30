@@ -12,6 +12,81 @@ const cards = [];
 const hrefs = {};
 let todayData = null;
 let captureItems = [];
+let captureOwner = null;
+let outboxItems = [];
+let flushingOutbox = false;
+
+/* Phase 0 of Field Sync: an offline outbox for capture.
+   Intent is queued locally under the signed-in account and flushed with an idempotent
+   op_id; the server remains the source of truth. The hub has no IndexedDB/Huly token. */
+const OUTBOX_DB = 'intranet-outbox';
+const OUTBOX_STORE = 'captures';
+const OUTBOX_MAX = 100;
+const ACCOUNT_KEY = 'intranet.account';
+const MODULES_KEY = 'intranet.modules';
+
+function cachedAccount() {
+  try {
+    const d = JSON.parse(localStorage.getItem(ACCOUNT_KEY) || 'null');
+    return d && d.email ? d.email : null;
+  } catch (e) { return null; }
+}
+
+function setCachedAccount(email) {
+  try {
+    if (email) localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ email }));
+    else localStorage.removeItem(ACCOUNT_KEY);
+  } catch (e) {}
+}
+
+function newOpId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return 'op-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+}
+
+function outboxOpen() {
+  return new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) { reject(new Error('IndexedDB unavailable')); return; }
+    const req = indexedDB.open(OUTBOX_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(OUTBOX_STORE)) db.createObjectStore(OUTBOX_STORE, { keyPath: 'op_id' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('outbox open failed'));
+  });
+}
+
+function outboxReq(mode, fn) {
+  return outboxOpen().then((db) => new Promise((resolve, reject) => {
+    const tx = db.transaction(OUTBOX_STORE, mode);
+    const req = fn(tx.objectStore(OUTBOX_STORE));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('outbox request failed'));
+    tx.oncomplete = () => db.close();
+    tx.onabort = () => reject(tx.error || new Error('outbox transaction aborted'));
+  }));
+}
+
+async function outboxList(owner) {
+  const rows = await outboxReq('readonly', (s) => s.getAll());
+  return (rows || []).filter((x) => x && x.owner === owner).sort((a, b) => (b.at || 0) - (a.at || 0));
+}
+
+function outboxPut(item) { return outboxReq('readwrite', (s) => s.put(item)); }
+function outboxDelete(opId) { return outboxReq('readwrite', (s) => s.delete(opId)); }
+
+async function resolveCaptureOwner() {
+  try {
+    const r = await fetch('/api/sso/me', { cache: 'no-store' });
+    if (r.ok) {
+      const d = await r.json();
+      if (d && d.email) { setCachedAccount(d.email); return d.email; }
+    }
+    if (r.status === 401) { setCachedAccount(null); return null; }
+  } catch (e) {}
+  return cachedAccount();
+}
 
 /* Phones: the Chat centre opens the Element app when it is installed. A page cannot
    detect an installed app, so we try the matrix: URI and fall back to Element Web if
@@ -190,13 +265,29 @@ function renderCaptures() {
   const ul = document.getElementById('capture-list');
   if (!ul) return;
   ul.innerHTML = '';
+  const pending = (outboxItems || []).map((i) => Object.assign({}, i, { __pending: true }));
   const fresh = captureItems.filter(i => i.status === 'new').slice(0, 8);
-  ul.hidden = fresh.length === 0;
+  const rows = pending.concat(fresh).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 12);
+  ul.hidden = rows.length === 0;
   const projects = (todayData && todayData.ap && todayData.ap.projects) || [];
-  for (const it of fresh) {
+  for (const it of rows) {
     const li = document.createElement('li');
+    if (it.__pending) li.className = 'pending';
     const t = document.createElement('span'); t.className = 'ctext'; t.textContent = it.text;
-    const age = document.createElement('span'); age.className = 'cage'; age.textContent = fmtAge(it.at);
+    const age = document.createElement('span'); age.className = 'cage'; age.textContent = fmtAge(it.capturedAt || it.at);
+    li.append(t, age);
+    if (it.__pending) {
+      const tag = document.createElement('span'); tag.className = 'cqueued'; tag.textContent = 'queued'; tag.title = 'Saved on this device; sends when IntraNet is reachable';
+      const del = document.createElement('button'); del.type = 'button'; del.className = 'cbtn cdel'; del.textContent = '\u00d7'; del.title = 'Delete from outbox';
+      del.addEventListener('click', async () => {
+        try { await outboxDelete(it.op_id); } catch (e) {}
+        outboxItems = outboxItems.filter(x => x.op_id !== it.op_id);
+        renderCaptures();
+      });
+      li.append(tag, del);
+      ul.appendChild(li);
+      continue;
+    }
     const sel = document.createElement('select'); sel.className = 'cproj'; sel.title = 'Which commission project to log this AP in';
     const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'project...'; sel.appendChild(ph);
     for (const p of projects) {
@@ -220,23 +311,86 @@ function renderCaptures() {
       renderCaptures();
       loadToday();
     });
-    li.append(t, age, sel, ap, del);
+    li.append(sel, ap, del);
     ul.appendChild(li);
   }
+}
+
+async function flushOutbox() {
+  if (flushingOutbox || !captureOwner) return 0;
+  if (!outboxItems.length) return 0;
+  if (navigator.onLine === false) return 0;
+  flushingOutbox = true;
+  let sent = 0;
+  let stopReason = '';
+  try {
+    const queue = outboxItems.slice().sort((a, b) => (a.at || 0) - (b.at || 0));
+    for (const it of queue) {
+      let r, d;
+      try {
+        r = await fetch('/api/capture', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: it.text, op_id: it.op_id, client_at: it.at })
+        });
+        d = await r.json().catch(() => ({}));
+      } catch (e) { stopReason = 'offline'; break; }
+      if (r.ok && d.ok) {
+        try { await outboxDelete(it.op_id); } catch (e) {}
+        outboxItems = outboxItems.filter(x => x.op_id !== it.op_id);
+        if (d.item && !captureItems.some(x => x.id === d.item.id)) captureItems.unshift(d.item);
+        sent += 1;
+        continue;
+      }
+      if (r.status === 401) { stopReason = 'auth'; break; }
+      stopReason = 'refused';
+      captureMsg(d.error || ('Hub refused a queued capture (' + r.status + '); it stays queued.'), false);
+      break;
+    }
+  } finally { flushingOutbox = false; }
+  if (sent) {
+    try {
+      const rr = await fetch('/api/capture', { cache: 'no-store' });
+      if (rr.ok) { const dd = await rr.json(); captureItems = dd.items || []; }
+    } catch (e) {}
+  }
+  renderCaptures();
+  if (sent) {
+    captureMsg(sent === 1 ? 'Captured' : 'Sent ' + sent + ' queued captures', true);
+    loadToday();
+  } else if (stopReason === 'auth') {
+    captureMsg('Sign in to send queued captures.', false);
+  } else if (stopReason === 'offline' && outboxItems.length) {
+    captureMsg('Offline. Saved on this device; will send when IntraNet is back.', true);
+  }
+  if (sent && outboxItems.length) setTimeout(() => { flushOutbox(); }, 0);
+  return sent;
 }
 
 async function loadCaptures() {
   const sec = document.getElementById('capture');
   if (!sec) return;
   if (gateId) { sec.hidden = true; return; }  // Capture lives on the front page only
+  const owner = await resolveCaptureOwner();
+  if (!owner) { captureOwner = null; outboxItems = []; sec.hidden = true; return; }
+  captureOwner = owner;
   try {
     const r = await fetch('/api/capture', { cache: 'no-store' });
-    if (!r.ok) { sec.hidden = true; return; }
-    const d = await r.json();
-    captureItems = d.items || [];
-    sec.hidden = false;
-    renderCaptures();
-  } catch (e) { sec.hidden = true; }
+    if (r.status === 401) {
+      setCachedAccount(null);
+      captureOwner = null; outboxItems = [];
+      sec.hidden = true;
+      return;
+    }
+    if (r.ok) {
+      const d = await r.json();
+      captureItems = d.items || [];
+    }
+  } catch (e) { /* offline: cached account + shared shell keep the outbox usable */ }
+  try { outboxItems = await outboxList(owner); } catch (e) { outboxItems = []; }
+  sec.hidden = false;
+  renderCaptures();
+  if (outboxItems.length) await flushOutbox();
 }
 
 document.getElementById('capture-form').addEventListener('submit', async (ev) => {
@@ -244,13 +398,50 @@ document.getElementById('capture-form').addEventListener('submit', async (ev) =>
   const inp = document.getElementById('capture-input');
   const text = inp.value.trim();
   if (!text) return;
+  if (!captureOwner) { captureMsg('Sign in first.', false); return; }
+  if (outboxItems.length >= OUTBOX_MAX) { captureMsg('Outbox full; reconnect and sync first.', false); return; }
+  const item = { op_id: newOpId(), owner: captureOwner, text: text, at: Math.floor(Date.now() / 1000) };
   try {
-    const r = await fetch('/api/capture', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
-    const d = await r.json();
-    if (d.ok) { captureItems.unshift(d.item); inp.value = ''; renderCaptures(); captureMsg('Captured', true); loadToday(); }
-    else captureMsg(d.error || 'not captured', false);
-  } catch (e) { captureMsg('hub unreachable', false); }
+    await outboxPut(item);
+  } catch (e) {
+    // No local queue (storage blocked): try a direct send so online capture still works.
+    try {
+      const r = await fetch('/api/capture', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: text, op_id: item.op_id, client_at: item.at })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok) {
+        inp.value = '';
+        if (d.item && !captureItems.some(x => x.id === d.item.id)) captureItems.unshift(d.item);
+        renderCaptures();
+        captureMsg('Captured', true);
+        loadToday();
+        return;
+      }
+      captureMsg(d.error || 'Could not capture.', false);
+      return;
+    } catch (e2) {
+      captureMsg('Offline and this browser cannot queue locally.', false);
+      return;
+    }
+  }
+  outboxItems.unshift(item);
+  inp.value = '';
+  renderCaptures();
+  if (navigator.onLine === false) {
+    captureMsg('Offline. Saved on this device; will send when IntraNet is back.', true);
+    return;
+  }
+  const sent = await flushOutbox();
+  if (!sent && outboxItems.some(x => x.op_id === item.op_id)) {
+    const m = document.getElementById('capture-msg');
+    if (m && !m.textContent) captureMsg('Saved on this device; will send when IntraNet is back.', true);
+  }
 });
+
+window.addEventListener('online', () => { if (captureOwner) flushOutbox(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && captureOwner) flushOutbox(); });
 
 /* --- the gates screen: three doors in a triangle, Chat at the hub --- */
 function drawGateWeb() {
@@ -400,8 +591,16 @@ function initPage(data) {
 (async () => {
   try {
     const r = await fetch('/api/modules', { cache: 'no-store' });
-    if (r.ok) initPage(await r.json());
-  } catch (e) {}
+    if (!r.ok) throw new Error('modules unavailable');
+    const data = await r.json();
+    try { localStorage.setItem(MODULES_KEY, JSON.stringify(data)); } catch (e) {}
+    initPage(data);
+  } catch (e) {
+    try {
+      const cached = JSON.parse(localStorage.getItem(MODULES_KEY) || 'null');
+      if (cached) initPage(cached);
+    } catch (_) {}
+  }
   applyFilter();
   loadStatus();
   if (!gateId) { await loadToday(); await loadCaptures(); }
@@ -413,6 +612,13 @@ function initPage(data) {
     if (cap && !cap.hidden) ci.focus();
   }
 })();
+
+/* Offline shell: the service worker caches the hub page; /api/* stays live-only. */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
 
 /* --- shared session (rail 3): one sign-in, Huly as IdP --- */
 (function () {
@@ -428,6 +634,7 @@ function initPage(data) {
       const r = await fetch('/api/sso/me', { cache: 'no-store' });
       if (r.ok) {
         const d = await r.json();
+        setCachedAccount(d.email);
         meEl.innerHTML = '';
         const who = document.createElement('span');
         who.className = 'who';
@@ -438,12 +645,16 @@ function initPage(data) {
         out.className = 'linkish';
         out.textContent = 'Sign out';
         out.addEventListener('click', async () => {
-          await fetch('/api/sso/logout', { method: 'POST' });
+          setCachedAccount(null);
+          captureOwner = null;
+          outboxItems = [];
+          try { await fetch('/api/sso/logout', { method: 'POST' }); } catch (e) {}
           location.reload();
         });
         meEl.append(who, out);
         return;
       }
+      if (r.status === 401) setCachedAccount(null);
     } catch (e) {}
     meEl.innerHTML = '';
     const btn = document.createElement('button');
