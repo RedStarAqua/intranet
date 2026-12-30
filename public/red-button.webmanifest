@@ -1,0 +1,15 @@
+{
+  "name": "Red Button",
+  "short_name": "Red Button",
+  "description": "IntraNet emergency button: alert over Matrix and clear this device's IntraNet data",
+  "start_url": "/red-button",
+  "scope": "/red-button",
+  "display": "standalone",
+  "background_color": "#151a17",
+  "theme_color": "#151a17",
+  "icons": [
+    {"src": "/icons/red-button-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/icons/red-button-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/icons/red-button.svg", "sizes": "any", "type": "image/svg+xml"}
+  ]
+}

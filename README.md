@@ -163,6 +163,7 @@ and repaints a few app tokens (Huly, Headplane/SolidTime, Element) to the IntraN
 | GET | `/api/today` | session | overdue/due APs, tracked time, capture count |
 | POST | `/api/sso/login` | none | `{email, password, code?}` → sets the cookie |
 | POST | `/api/sso/logout` | session | clears the cookie |
+| POST | `/api/red-button` | session (optional) | emergency: one Matrix alert, `Clear-Site-Data` for the hub origin, session ended; page at `/red-button` |
 | GET | `/api/sso/me` | session | `{email, name, role}` |
 | GET | `/api/sso/whoami` | session + server secret | `{email, account, role, name}`; module servers only (`X-Intranet-Server-Auth`, no CORS, never a token) |
 | GET | `/api/sso/token` | session + server secret | `{token}` — the Huly workspace token handoff; module servers only (no CORS) |
@@ -174,6 +175,22 @@ and repaints a few app tokens (Huly, Headplane/SolidTime, Element) to the IntraN
 | POST | `/api/capture` | session | add one |
 | POST | `/api/capture/delete` | session | remove one of yours |
 | POST | `/api/capture/ap` | session | triage a capture into the AP Log |
+
+## Red Button (emergency shortcut)
+
+`/red-button` is a standalone page meant to be added to a phone or desktop home screen (own
+manifest `/red-button.webmanifest`; the main manifest also lists it as a shortcut). Hold the
+button for 2.5 seconds, confirm, and the hub:
+
+- posts one alert to the Matrix notification room (`INTRANET_MATRIX_*`),
+- answers with `Clear-Site-Data: "cache", "storage", "cookies"` so the browser drops this origin's
+  cache, storage and cookies,
+- ends the session (the SSO cookie is expired server-side as well), and
+- the page clears Cache Storage, localStorage/sessionStorage, IndexedDB and service workers itself.
+
+The button lives on the hub origin, not on its own subdomain: `Clear-Site-Data` only covers the
+origin that sends it, so a separate host could not clear the hub's data. Scope of v1: this browser's
+hub-origin data only. Other module subdomains, other devices and the tailnet node are untouched.
 
 ## Usage reports (mechanical layer)
 

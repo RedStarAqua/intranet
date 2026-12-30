@@ -817,6 +817,32 @@ class Handler(SimpleHTTPRequestHandler):
                     _save_sessions()
             cookie = "%s=; Domain=%s; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" % (SSO_COOKIE, SSO_DOMAIN)
             return self._json(200, {"ok": True}, {"Set-Cookie": cookie})
+        if path == "/api/red-button":
+            # Emergency panic: one Matrix alert + clear this device's hub data. No tailnet change (v1).
+            sid, s = self._session()
+            s = s or {}
+            name = str(s.get("name") or "").strip()
+            email = str(s.get("email") or "").strip()
+            who = name or email or "an unauthenticated device"
+            if name and email:
+                who = "%s (%s)" % (name, email)
+            when = datetime.now(TZ).strftime("%a %d %b %Y, %H:%M %Z")
+            text = "\U0001F6A8 Red Button pressed by %s at %s. IntraNet data cleared on that device." % (who, when)
+            ua = (self.headers.get("User-Agent") or "").strip()[:120]
+            if ua:
+                text += "\nDevice: " + ua
+            try:
+                notified = matrix_notify(text)
+            except Exception:
+                notified = False
+            out_headers = {"Clear-Site-Data": '"cache", "storage", "cookies"'}
+            if sid:
+                with _sso_lock:
+                    _sessions.pop(sid, None)
+                    _save_sessions()
+                out_headers["Set-Cookie"] = "%s=; Domain=%s; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" % (SSO_COOKIE, SSO_DOMAIN)
+            print("[red-button] %s (notified=%s)" % (who, notified), flush=True)
+            return self._json(200, {"ok": True, "notified": notified, "signedIn": bool(sid)}, out_headers)
         if path == "/api/usage/event":
             if not self._origin_mesh_ok():
                 return self._json(403, {"ok": False, "error": "cross-origin request refused"})
@@ -977,6 +1003,10 @@ class Handler(SimpleHTTPRequestHandler):
         if path.startswith("/gate/"):
             # one page per gate: the hub page itself decides by path what to render
             self.path = "/index.html"
+            return super().do_GET()
+        if path in ("/red-button", "/red-button/"):
+            # the emergency button page (installable shortcut; own manifest)
+            self.path = "/red-button.html"
             return super().do_GET()
         return super().do_GET()
 
