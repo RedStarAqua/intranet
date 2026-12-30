@@ -378,7 +378,7 @@ function initPage(data) {
         gateTitleEl.textContent = gate.title;
         gateSubEl.textContent = gate.desc || '';
       }
-      const lead = document.querySelector('.lead');
+      const lead = document.querySelector('.leadrow');
       if (lead) lead.hidden = true;
       buildTiles((gate.categories || []).map(c => ({ title: c.title, items: c.items || [] })));
       groupsEl.hidden = false;

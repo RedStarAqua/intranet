@@ -32,7 +32,17 @@ kbd {
   border: 1px solid #303b34; border-radius: 5px; padding: 2px 6px; pointer-events: none;
 }
 
-.lead { margin: 22px 0 30px; color: #96a399; font-size: 17px; }
+.leadrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 22px 0 30px; }
+.lead { margin: 0; color: #96a399; font-size: 17px; }
+.redlink {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 7px;
+  border: 1px solid #303b34; border-radius: 999px; background: #1d2420;
+  color: #e9eee9; text-decoration: none; font-size: 13px; font-weight: 600; line-height: 1;
+  transition: border-color .12s ease, background .12s ease;
+}
+.redlink img { width: 20px; height: 20px; display: block; }
+.redlink:hover, .redlink:focus-visible { border-color: #c0695b; background: #212a25; outline: none; }
+.redlink:focus-visible { box-shadow: 0 0 0 2px rgba(192,105,91,.28); }
 
 .group { margin: 0 0 30px; }
 .group h2 {

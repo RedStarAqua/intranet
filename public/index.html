@@ -14,7 +14,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/style.css?v=3">
+<link rel="stylesheet" href="/style.css?v=4">
 </head>
 <body>
 <div class="wrap">
@@ -34,7 +34,13 @@
     <div class="me" id="me" aria-live="polite"></div>
   </header>
 
-  <p class="lead">People's Workspace</p>
+  <div class="leadrow" id="leadrow">
+    <p class="lead">People's Workspace</p>
+    <a class="redlink" href="/red-button" title="Red Button">
+      <img src="/icons/red-button.svg" width="20" height="20" alt="">
+      <span>Red Button</span>
+    </a>
+  </div>
 
   <div id="today" class="today" hidden></div>
 
@@ -88,6 +94,6 @@
     </div>
   </form>
 </dialog>
-<script src="/app.js?v=3"></script>
+<script src="/app.js?v=4"></script>
 </body>
 </html>
