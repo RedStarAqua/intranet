@@ -13,6 +13,28 @@ const hrefs = {};
 let todayData = null;
 let captureItems = [];
 
+/* Phones: the Chat centre opens the Element app when it is installed. A page cannot
+   detect an installed app, so we try the matrix: URI and fall back to Element Web if
+   the page is still in front after a moment. */
+const CHAT_APP_URI = 'matrix:r/intranet:mesh.internal';
+function isPhone() { return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || ''); }
+function openChatApp(deep, web) {
+  let left = false;
+  const onVis = () => { if (document.hidden) left = true; };
+  document.addEventListener('visibilitychange', onVis);
+  setTimeout(() => {
+    document.removeEventListener('visibilitychange', onVis);
+    if (!left && !document.hidden) location.href = web;
+  }, 1300);
+  location.href = deep;
+}
+document.addEventListener('click', (ev) => {
+  const a = ev.target && ev.target.closest ? ev.target.closest('a[data-chat-app]') : null;
+  if (!a) return;
+  ev.preventDefault();
+  openChatApp(a.dataset.chatApp, a.href);
+});
+
 // "/" is the gates screen (three doors, Chat in the middle); /gate/<id> is one gate's page
 const gateId = (location.pathname.match(/^\/gate\/([a-z0-9_-]+)\/?$/i) || [])[1] || null;
 
@@ -308,6 +330,7 @@ function renderGates(data) {
     a.className = 'gate-center';
     a.href = c.href;
     a.title = c.desc || c.name;
+    if (c.id === 'chat' && isPhone()) a.dataset.chatApp = CHAT_APP_URI;
     a.innerHTML = '<img class="gate-pic" src="' + c.icon + '" alt="" width="76" height="76"><span class="gate-name"></span>';
     a.querySelector('.gate-name').textContent = c.name || 'Chat';
     mid.appendChild(a);

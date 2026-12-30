@@ -17,6 +17,28 @@
     return e;
   }
 
+  // Phones: the Chat bar link opens the Element app when installed (matrix: URI);
+  // if the page is still in front after a moment, fall back to Element Web.
+  var CHAT_APP_URI = 'matrix:r/intranet:mesh.internal';
+  function isPhone() { return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || ''); }
+  function openChatApp(deep, web) {
+    var left = false;
+    function onVis() { if (document.hidden) left = true; }
+    document.addEventListener('visibilitychange', onVis);
+    setTimeout(function () {
+      document.removeEventListener('visibilitychange', onVis);
+      if (!left && !document.hidden) location.href = web;
+    }, 1300);
+    location.href = deep;
+  }
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    var a = t && t.closest ? t.closest('a[data-chat-app]') : null;
+    if (!a) return;
+    ev.preventDefault();
+    openChatApp(a.dataset.chatApp, a.href);
+  });
+
   // Usage analytics: only the sanitized contract (module, action class, outcome,
   // duration bucket). No page text, notes, names or identifiers leave the page.
   var usageModule = null;
@@ -217,6 +239,7 @@
             if (!m || !m.href) return;   // planned module: no page yet
             var a = mk('a', 'ib-link', m.short || m.name);
             a.href = m.href;
+            if (m.id === 'chat' && isPhone()) a.dataset.chatApp = CHAT_APP_URI;
             a.title = m.name + (m.desc ? ' — ' + m.desc : '');
             if (location.href.indexOf(m.href) === 0) {
               a.className += ' active';
