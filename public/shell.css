@@ -56,6 +56,12 @@ html[data-ib-host="budget"] .intranet-bar { color: var(--color-pageText, #e2e8e2
   background: var(--bg, #f5f2ec); color: var(--ink, #1f2622); resize: vertical;
   font: inherit;
 }
+.ib-idea-file-label {
+  display: flex; flex-direction: column; gap: 5px; margin-top: 10px;
+  font-size: 12.5px; font-weight: 600;
+}
+.ib-idea-files { font: inherit; font-weight: 400; max-width: 100%; color: inherit; }
+.ib-idea-files-note { min-height: 17px; margin-top: 4px; font-size: 12px; opacity: .68; }
 .ib-idea-err { color: var(--danger, #a23a32); font-size: 13px; min-height: 18px; margin-top: 6px; }
 .ib-idea-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .ib-idea-row button {

@@ -381,6 +381,13 @@ if not APLOG_BASE:
 IDEA_API = os.environ.get("INTRANET_IDEA_API", "")
 if not IDEA_API and SERVICES.get("courses"):
     IDEA_API = SERVICES["courses"].rstrip("/") + "/api/idea"
+# Idea attachments: at most 3 files, 4 MB each, 8 MB total (raw bytes). Base64
+# inflates the JSON body by ~4/3, so the HTTP body cap leaves some headroom.
+IDEA_MAX_FILES = 3
+IDEA_MAX_FILE_BYTES = 4 * 1024 * 1024
+IDEA_MAX_TOTAL_BYTES = 8 * 1024 * 1024
+IDEA_MAX_BODY = 12 * 1024 * 1024
+IDEA_ATTACH_TOO_BIG = "Attachments are too large — attach at most 3 files, 4 MB each (8 MB total)."
 
 CTX = ssl.create_default_context()
 try:
@@ -425,6 +432,41 @@ def fmt_dur(secs):
     secs = int(secs or 0)
     h, m = divmod(secs // 60, 60)
     return ("%dh %02dm" % (h, m)) if h else ("%dm" % m)
+
+
+def clean_idea_attachments(raw):
+    """Validate the browser-shaped attachment list; return (clean, error)."""
+    if raw is None:
+        return [], None
+    if not isinstance(raw, list):
+        return None, "Attachments are malformed."
+    if len(raw) > IDEA_MAX_FILES:
+        return None, "Attach at most 3 files."
+    out = []
+    total = 0
+    for a in raw:
+        if not isinstance(a, dict):
+            return None, "Attachments are malformed."
+        name = " ".join(str(a.get("name") or "file").split())[:180] or "file"
+        mime = " ".join(str(a.get("type") or "application/octet-stream").split())[:120] or "application/octet-stream"
+        data = a.get("data")
+        if not isinstance(data, str) or not data.strip():
+            return None, "%s is empty or unreadable." % name
+        data = "".join(data.split())
+        size = (len(data) * 3) // 4 - data.count("=")
+        if size <= 0:
+            return None, "%s is empty or unreadable." % name
+        if size > IDEA_MAX_FILE_BYTES:
+            return None, "%s is larger than 4 MB." % name
+        total += size
+        if total > IDEA_MAX_TOTAL_BYTES:
+            return None, "Attachments total more than 8 MB."
+        try:
+            last_modified = int(a.get("lastModified") or 0)
+        except (TypeError, ValueError):
+            last_modified = 0
+        out.append({"name": name, "type": mime, "data": data, "lastModified": last_modified})
+    return out, None
 
 
 def _get_json(url, headers=None, timeout=8):
@@ -686,12 +728,12 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _body(self):
+    def _body(self, max_size=100000):
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
-        if n <= 0 or n > 100000:
+        if n <= 0 or n > max_size:
             return {}
         try:
             return json.loads(self.rfile.read(n).decode() or "{}")
@@ -866,21 +908,33 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(401, {"ok": False, "error": "Sign in first."})
             if not IDEA_API:
                 return self._json(503, {"ok": False, "error": "Idea Box is not configured."})
-            b = self._body()
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n > IDEA_MAX_BODY:
+                return self._json(413, {"ok": False, "error": IDEA_ATTACH_TOO_BIG})
+            b = self._body(IDEA_MAX_BODY)
             where = str(b.get("where") or "").strip()[:300]
             what = str(b.get("what") or "").strip()[:2000]
             if not where:
                 return self._json(400, {"ok": False, "error": "Missing the module name."})
             if not what:
                 return self._json(400, {"ok": False, "error": "Say in a few words what is missing."})
+            attachments, att_err = clean_idea_attachments(b.get("attachments"))
+            if att_err:
+                return self._json(400, {"ok": False, "error": att_err})
+            payload = {"where": where, "what": what}
+            if attachments:
+                payload["attachments"] = attachments
             req = Request(
                 IDEA_API,
-                data=json.dumps({"where": where, "what": what}).encode("utf-8"),
+                data=json.dumps(payload).encode("utf-8"),
                 method="POST",
                 headers={"Content-Type": "application/json", "Cookie": "%s=%s" % (SSO_COOKIE, sid)},
             )
             try:
-                with urlopen(req, timeout=25, context=CTX) as r:  # nosec B310  # nosemgrep (operator-configured internal URL)
+                with urlopen(req, timeout=45, context=CTX) as r:  # nosec B310  # nosemgrep (operator-configured internal URL)
                     data = json.loads(r.read().decode("utf-8") or "{}")
                 return self._json(200, data)
             except HTTPError as e:

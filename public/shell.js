@@ -149,6 +149,50 @@
     var ideaErr = null;
     var ideaSend = null;
     var ideaCancel = null;
+    var ideaFiles = null;
+    var ideaFilesNote = null;
+    var IDEA_MAX_FILES = 3;
+    var IDEA_MAX_FILE = 4 * 1024 * 1024;
+    var IDEA_MAX_TOTAL = 8 * 1024 * 1024;
+
+    function ideaFileError(files) {
+      if (files.length > IDEA_MAX_FILES) return 'Attach at most 3 files.';
+      var total = 0;
+      for (var i = 0; i < files.length; i++) {
+        if (files[i].size > IDEA_MAX_FILE) return files[i].name + ' is larger than 4 MB.';
+        total += files[i].size;
+      }
+      if (total > IDEA_MAX_TOTAL) return 'Attachments total more than 8 MB.';
+      return '';
+    }
+
+    function ideaFileSummary(files) {
+      if (!files.length) return 'Optional — up to 3 files, 4 MB each.';
+      var total = 0;
+      for (var i = 0; i < files.length; i++) total += files[i].size;
+      return files.length + (files.length === 1 ? ' file' : ' files') + ' selected · '
+        + Math.max(0.1, total / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    function readIdeaFile(f) {
+      return new Promise(function (resolve, reject) {
+        var fr = new FileReader();
+        fr.onload = function () {
+          var s = String(fr.result || '');
+          var comma = s.indexOf(',');
+          if (comma < 0) { reject(new Error('Could not read ' + f.name + '.')); return; }
+          resolve({
+            name: f.name,
+            type: f.type || 'application/octet-stream',
+            size: f.size,
+            lastModified: f.lastModified || Date.now(),
+            data: s.slice(comma + 1)
+          });
+        };
+        fr.onerror = function () { reject(new Error('Could not read ' + f.name + '.')); };
+        fr.readAsDataURL(f);
+      });
+    }
 
     function ensureIdeaDlg() {
       if (ideaDlg) return;
@@ -161,6 +205,19 @@
       ideaTa.rows = 4;
       ideaTa.placeholder = 'What is missing or could be better in this module?';
       ideaTa.setAttribute('aria-label', 'Your idea');
+      var fileLabel = mk('label', 'ib-idea-file-label', 'Attach files (optional)');
+      ideaFiles = document.createElement('input');
+      ideaFiles.type = 'file';
+      ideaFiles.multiple = true;
+      ideaFiles.className = 'ib-idea-files';
+      ideaFiles.setAttribute('aria-label', 'Attach files to this idea');
+      ideaFilesNote = mk('div', 'ib-idea-files-note', 'Optional — up to 3 files, 4 MB each.');
+      ideaFiles.addEventListener('change', function () {
+        var files = Array.prototype.slice.call(ideaFiles.files || []);
+        var fileErr = ideaFileError(files);
+        ideaErr.textContent = fileErr || '';
+        ideaFilesNote.textContent = ideaFileSummary(files);
+      });
       ideaErr = mk('div', 'ib-idea-err');
       var row = mk('div', 'ib-idea-row');
       ideaCancel = mk('button', 'ib-idea-cancel', 'Cancel');
@@ -172,6 +229,9 @@
       form.appendChild(h);
       form.appendChild(ideaWhere);
       form.appendChild(ideaTa);
+      form.appendChild(fileLabel);
+      fileLabel.appendChild(ideaFiles);
+      form.appendChild(ideaFilesNote);
       form.appendChild(ideaErr);
       form.appendChild(row);
       ideaDlg.appendChild(form);
@@ -182,13 +242,22 @@
         var what = ideaTa.value.trim();
         ideaErr.textContent = '';
         if (!what) { ideaErr.textContent = 'Write a line first.'; return; }
+        var files = Array.prototype.slice.call(ideaFiles.files || []);
+        var fileErr = ideaFileError(files);
+        if (fileErr) { ideaErr.textContent = fileErr; return; }
         ideaSend.disabled = true;
-        fetch(HUB + '/api/idea', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-          body: JSON.stringify({ where: ideaModule, what: what })
-        })
+        ideaSend.textContent = 'Sending…';
+        Promise.all(files.map(readIdeaFile))
+          .then(function (payloads) {
+            var payload = { where: ideaModule, what: what };
+            if (payloads.length) payload.attachments = payloads;
+            return fetch(HUB + '/api/idea', {
+              method: 'POST',
+              credentials: 'include',
+              headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+              body: JSON.stringify(payload)
+            });
+          })
           .then(function (r) {
             return r.json().catch(function () { return null; }).then(function (d) {
               if (r.status === 401) throw new Error('Sign in at the hub first.');
@@ -196,13 +265,15 @@
               return d;
             });
           })
-          .then(function () {
+          .then(function (d) {
             ideaDlg.close();
-            ideaBtn.textContent = 'Idea sent';
-            setTimeout(function () { ideaBtn.textContent = 'Idea'; }, 2600);
+            var failed = d && d.attachments && d.attachments.failed;
+            var skipped = !!(failed && failed.length);
+            ideaBtn.textContent = skipped ? 'Idea sent (file skipped)' : 'Idea sent';
+            setTimeout(function () { ideaBtn.textContent = 'Idea'; }, skipped ? 4600 : 2600);
           })
           .catch(function (ex) { ideaErr.textContent = ex.message || String(ex); })
-          .finally(function () { ideaSend.disabled = false; });
+          .finally(function () { ideaSend.disabled = false; ideaSend.textContent = 'Send'; });
       });
     }
 
@@ -211,6 +282,8 @@
       ideaWhere.textContent = 'Module: ' + ideaModule;
       ideaTa.value = '';
       ideaErr.textContent = '';
+      ideaFiles.value = '';
+      ideaFilesNote.textContent = 'Optional — up to 3 files, 4 MB each.';
       if (ideaDlg.showModal) ideaDlg.showModal();
       else ideaDlg.setAttribute('open', '');
       setTimeout(function () { ideaTa.focus(); }, 30);
