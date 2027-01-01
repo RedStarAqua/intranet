@@ -17,6 +17,38 @@
     return e;
   }
 
+  // avatar — a coloured initials circle; a photo replaces the colour when one arrives
+  var AV_COLORS = ['#2f6f5c', '#3a6ea5', '#73559c', '#a3495c', '#a06a25', '#4e7c3a', '#54628f', '#8a4f7f', '#2f7a80', '#8a6a2f'];
+  function avWords(name) {
+    var s = String(name == null ? '' : name).trim();
+    if (s.indexOf(',') >= 0) { var t = s.split(','); s = (t[1] || '') + ' ' + (t[0] || ''); }
+    return s.replace(/[^\p{L}\p{N} ]+/gu, ' ').split(/\s+/).filter(Boolean);
+  }
+  function avInit(name) {
+    var w = avWords(name);
+    if (!w.length) return '?';
+    var a = Array.from(w[0])[0] || '?';
+    var b = w.length > 1 ? (Array.from(w[w.length - 1])[0] || '') : '';
+    return (a + b).toUpperCase();
+  }
+  function avColor(name) {
+    var w = avWords(name);
+    var s = (w[0] || '').toLowerCase();
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return AV_COLORS[h % AV_COLORS.length];
+  }
+  function avNode(name) {
+    var e = mk('span', 'ib-av', avInit(name));
+    e.style.background = avColor(name);
+    e.setAttribute('aria-hidden', 'true');
+    return e;
+  }
+  // HTML-string form for the modules that build rows with innerHTML
+  window.ibAvatar = function (name, size) {
+    return '<span class="ib-av' + (size ? ' ib-av-' + size : '') + '" style="background:' + avColor(name) + '" aria-hidden="true">' + avInit(name) + '</span>';
+  };
+
   // Phones: the Chat bar link opens the Element app when installed (matrix: URI);
   // if the page is still in front after a moment, fall back to Element Web.
   var CHAT_APP_URI = 'matrix:r/intranet:mesh.internal';
@@ -335,7 +367,10 @@
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (d && (d.name || d.email)) {
-          me.textContent = d.name || d.email;
+          var nm = d.name || d.email;
+          me.textContent = '';
+          me.appendChild(avNode(nm));
+          me.appendChild(mk('span', 'ib-me-nm', nm));
           me.title = d.email || '';
           me.className += ' ib-on';
         } else {

@@ -17,7 +17,22 @@
 .intranet-bar .ib-items { display: flex; align-items: center; gap: 2px; }
 .intranet-bar .ib-sep { width: 1px; height: 14px; background: rgba(127, 137, 127, .3); margin: 0 6px; flex: 0 0 1px; }
 .intranet-bar .ib-me { margin-left: auto; padding-left: 12px; font-weight: 500; opacity: .72; flex: 0 0 auto; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.intranet-bar .ib-me { display: inline-flex; align-items: center; gap: 6px; }
 .intranet-bar .ib-me.ib-on { opacity: .82; }
+.intranet-bar .ib-me-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* avatar — coloured initials circle; a photo replaces it when one exists */
+.ib-av {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 50%;
+  margin-right: 5px; vertical-align: middle; flex: 0 0 auto;
+  color: #fff; font: 700 9px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  letter-spacing: 0; text-transform: uppercase; white-space: nowrap; overflow: hidden;
+  user-select: none;
+}
+.ib-av-sm { width: 14px; height: 14px; font-size: 7.5px; margin-right: 4px; }
+.ib-av-lg { width: 24px; height: 24px; font-size: 11px; }
+.intranet-bar .ib-me .ib-av { margin-right: 0; }
 
 /* back button in the shared bar (the app window has no browser chrome) */
 .intranet-bar .ib-back {
