@@ -138,6 +138,15 @@ The `id`s `ap` and `time` are special: the today line and capture triage read th
 CSRF guard only allow the exact origins listed in `INTRANET_ALLOWED_ORIGINS`), inserts the
 bar and marks the page with `data-ib-host="<host>"` so the CSS can fix layout per app.
 
+### Avatars
+
+The signed-in name in the bar carries an avatar — a coloured initials circle. Module pages
+get the same circle from `window.ibAvatar(name[, size])`, which returns an HTML string
+(`size`: `'sm'` 14px, `'lg'` 24px; default 18px). The colour is a hash of the first name,
+so the same person gets the same colour on every page; initials come from the first and
+last word of the name (`"van Vlieland,Amara"` is read as `"Amara van Vlieland"` → `AV`).
+The form is a circle: a photo replaces the colour when one arrives.
+
 ## The extension
 
 `extension/` is an unpacked Manifest V3 Chromium extension. The checked-in sources carry
