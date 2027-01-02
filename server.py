@@ -20,7 +20,7 @@ import ssl
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, urlsplit
@@ -562,6 +562,159 @@ def today_data(sid):
         out["time"] = None
     return out
 
+# --- insights (v0: You / Commissions / Org) ----------------------------------
+
+def _weeks_back(now, n=8):
+    """Monday dates of the last n ISO weeks, oldest first (current week last)."""
+    d = now.date()
+    monday = d - timedelta(days=d.weekday())
+    return [monday - timedelta(days=7 * (n - 1 - i)) for i in range(n)]
+
+
+def insights_data(sid, s):
+    """Small honest numbers: your work, commissions, org (read-only, session-scoped)."""
+    now = datetime.now(TZ)
+    now_ms = int(time.time() * 1000)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month_start_ms = int(month_start.timestamp() * 1000)
+    month_start_utc = month_start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = {"signedIn": True, "date": now.strftime("%Y-%m-%d")}
+    cookie = {"Cookie": "%s=%s" % (SSO_COOKIE, sid), "Accept": "application/json"}
+
+    # AP Log state under this session
+    try:
+        ap = _get_json(SERVICES.get("ap", "") + "api/state", cookie, timeout=15)
+    except Exception:
+        ap = None
+    issues = (ap or {}).get("issues") or []
+    me = (ap or {}).get("me") or {}
+    projects = (ap or {}).get("projects") or []
+
+    def is_overdue(i):
+        return (not i.get("isDone")) and bool(i.get("dueDate")) and i["dueDate"] < now_ms
+
+    # Organogram: commissions and people
+    try:
+        organo = _get_json(SERVICES.get("organogram", "") + "api/state", cookie, timeout=15)
+    except Exception:
+        organo = None
+    frames = (organo or {}).get("frames") or []
+    if not frames:
+        frames = [{"code": p.get("identifier"), "short": p.get("name"), "members": []} for p in projects]
+
+    # SolidTime: entries this month (org-wide read; the token lives in state/integrations.json)
+    time_ok = False
+    my_seconds = None
+    org_seconds = None
+    by_comm_seconds = {}
+    integ = _integrations()
+    st_tok = integ.get("solidtime_token")
+    st_org = integ.get("solidtime_org")
+    if st_tok and st_org:
+        h = dict(cookie)
+        h["Authorization"] = "Bearer " + st_tok
+        base = SERVICES.get("time", "") + "api/v1"
+        try:
+            members = _get_json("%s/organizations/%s/members" % (base, st_org), h, timeout=12).get("data") or []
+            entries = _get_json(
+                "%s/organizations/%s/time-entries?start=%s" % (base, st_org, quote(month_start_utc)), h, timeout=15
+            ).get("data") or []
+            projs = _get_json("%s/organizations/%s/projects" % (base, st_org), h, timeout=12).get("data") or []
+            pcode = {}
+            for p in projs:
+                m = re.match(r"^\[([A-Z]{2,6})\]", p.get("name") or "")
+                if m:
+                    pcode[p.get("id")] = m.group(1)
+            email = (s.get("email") or "").lower()
+            my_uid = next((m.get("user_id") for m in members
+                           if (m.get("email") or "").lower() == email), None)
+            my_seconds = 0
+            org_seconds = 0
+            for e in entries:
+                if e.get("type") == "break":
+                    continue
+                dur = int(e.get("duration") or 0)
+                org_seconds += dur
+                if my_uid and e.get("user_id") == my_uid:
+                    my_seconds += dur
+                code = pcode.get(e.get("project_id"))
+                if code:
+                    by_comm_seconds[code] = by_comm_seconds.get(code, 0) + dur
+            time_ok = True
+        except Exception:
+            my_seconds = None
+            org_seconds = None
+            by_comm_seconds = {}
+
+    # You — assigned to me
+    mine_open = [i for i in issues if i.get("assignedToMe") and not i.get("isDone")]
+    mine_done = [i for i in issues if i.get("assignedToMe") and i.get("isDone")]
+    you = {
+        "name": me.get("name") or s.get("name") or "",
+        "open": len(mine_open),
+        "overdue": sum(1 for i in mine_open if is_overdue(i)),
+        "done": len(mine_done),
+        "doneThisMonth": sum(1 for i in mine_done if (i.get("modifiedOn") or 0) >= month_start_ms),
+        "captures": sum(1 for i in capture_list(s.get("email")) if i.get("status") == "new"),
+        "commissions": me.get("commissions") or [],
+        "seconds": my_seconds,
+    }
+
+    # Commissions — AP counts by project code; members/coordinator from the organogram
+    counts = {}
+    for i in issues:
+        c = counts.setdefault(i.get("project") or "", {"open": 0, "done": 0, "overdue": 0})
+        if i.get("isDone"):
+            c["done"] += 1
+        else:
+            c["open"] += 1
+            if is_overdue(i):
+                c["overdue"] += 1
+    comms = []
+    for f in frames:
+        code = f.get("code") or ""
+        c = counts.get(code, {"open": 0, "done": 0, "overdue": 0})
+        coord = f.get("coordinator")
+        comms.append({
+            "code": code,
+            "name": f.get("short") or code,
+            "members": len(f.get("members") or []),
+            "coordinator": (coord or {}).get("name") if isinstance(coord, dict) else None,
+            "open": c["open"], "done": c["done"], "overdue": c["overdue"],
+            "seconds": by_comm_seconds.get(code, 0) if time_ok else None,
+        })
+    comms.sort(key=lambda x: (-x["open"], x["code"]))
+
+    # Org — the whole picture plus a small weekly completion sparkline
+    weeks = _weeks_back(now, 8)
+    bucket = {w: 0 for w in weeks}
+    for i in issues:
+        if not i.get("isDone") or not i.get("modifiedOn"):
+            continue
+        d = datetime.fromtimestamp(i["modifiedOn"] / 1000, TZ).date()
+        monday = d - timedelta(days=d.weekday())
+        if monday in bucket:
+            bucket[monday] += 1
+    persons = (organo or {}).get("persons") or []
+    offices = (organo or {}).get("offices") or []
+    out["you"] = you
+    out["commissions"] = comms
+    out["org"] = {
+        "people": len(persons),
+        "commissions": len(frames),
+        "officesTotal": len(offices),
+        "officesHeld": sum(1 for o in offices if o.get("holderId")),
+        "open": sum(1 for i in issues if not i.get("isDone")),
+        "done": sum(1 for i in issues if i.get("isDone")),
+        "overdue": sum(1 for i in issues if is_overdue(i)),
+        "doneThisMonth": sum(1 for i in issues if i.get("isDone") and (i.get("modifiedOn") or 0) >= month_start_ms),
+        "weeks": [{"label": w.strftime("%d %b"), "n": bucket[w]} for w in weeks],
+        "seconds": org_seconds,
+    }
+    out["timeOk"] = time_ok
+    return out
+
+
 _cap_lock = threading.Lock()
 CAPTURE_TOTAL_MAX = 2000
 CAPTURE_PER_USER_MAX = 200
@@ -1043,6 +1196,11 @@ class Handler(SimpleHTTPRequestHandler):
             out = today_data(sid)
             out["captures"] = sum(1 for i in capture_list(s.get("email")) if i.get("status") == "new")
             return self._json(200, out)
+        if path == "/api/insights":
+            sid, s = self._session()
+            if not s:
+                return self._json(200, {"signedIn": False})
+            return self._json(200, insights_data(sid, s))
         if path == "/api/capture":
             _, s = self._session()
             if not s:
