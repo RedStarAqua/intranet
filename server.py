@@ -670,20 +670,27 @@ def insights_data(sid, s):
             c["open"] += 1
             if is_overdue(i):
                 c["overdue"] += 1
+    my_name = (me.get("name") or s.get("name") or "").strip().lower()
     comms = []
+    my_teams = []
     for f in frames:
         code = f.get("code") or ""
         c = counts.get(code, {"open": 0, "done": 0, "overdue": 0})
         coord = f.get("coordinator")
+        team = f.get("spaceMembers") or f.get("members") or []
+        if my_name and any(str(n).strip().lower() == my_name for n in team):
+            my_teams.append(code)
         comms.append({
             "code": code,
             "name": f.get("short") or code,
             "members": len(f.get("members") or []),
+            "team": team,
             "coordinator": (coord or {}).get("name") if isinstance(coord, dict) else None,
             "open": c["open"], "done": c["done"], "overdue": c["overdue"],
             "seconds": by_comm_seconds.get(code, 0) if time_ok else None,
         })
     comms.sort(key=lambda x: (-x["open"], x["code"]))
+    you["teams"] = my_teams
 
     # Org — the whole picture plus a small weekly completion sparkline
     weeks = _weeks_back(now, 8)

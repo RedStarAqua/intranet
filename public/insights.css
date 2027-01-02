@@ -96,3 +96,11 @@ footer {
 }
 footer a { color: #96a399; text-decoration: none; }
 footer a:hover { color: #59b79c; }
+
+/* team chips — commission spaces, with the people in them */
+.teamchip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px 4px 8px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.teamchip .ccode { min-width: 0; }
+.teamchip .tname { color: #e9eee9; font-weight: 600; font-size: 12px; }
+.teamchip .avs { display: inline-flex; align-items: center; gap: 1px; margin-left: 1px; }
+.teamchip .ib-av, .cteam .ib-av { margin-right: 0; }
+.cteam { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; }

@@ -24,15 +24,29 @@
       '<span class="l">' + esc(l) + '</span></div>';
   }
 
+  function avatar(name) {
+    if (window.ibAvatar) return window.ibAvatar(name, 'sm');
+    var init = String(name || '').trim().split(/\s+/).map(function (w) { return w.charAt(0); }).join('').slice(0, 2).toUpperCase();
+    return '<span class="av">' + esc(init) + '</span>';
+  }
+
+  function avatars(list) {
+    return (list || []).map(function (n) { return avatar(n); }).join('');
+  }
+
   function render(d) {
     var you = d.you || {};
     var org = d.org || {};
     var comms = d.commissions || [];
 
     document.getElementById('you-name').textContent = 'Hello, ' + (you.name || 'you');
-    var myComms = you.commissions || [];
-    document.getElementById('you-sub').textContent = myComms.length
-      ? 'You sit in ' + myComms.length + ' commissions — ' + myComms.join(' · ')
+    var byCode = {};
+    comms.forEach(function (c) { byCode[c.code] = c; });
+    var teams = (you.teams || []).map(function (code) {
+      return byCode[code] || { code: code, name: '', team: [] };
+    });
+    document.getElementById('you-sub').textContent = teams.length
+      ? 'Your commission spaces, with the people in them.'
       : 'Your work at a glance.';
 
     document.getElementById('you-stats').innerHTML =
@@ -41,7 +55,12 @@
       stat(you.overdue, 'overdue', you.overdue ? 'warn' : '') +
       stat(fmtDur(you.seconds), 'tracked this month');
 
-    var chips = [];
+    var chips = teams.map(function (c) {
+      return '<span class="chip teamchip" title="' + esc((c.team || []).join(', ')) + '">' +
+        '<span class="ccode">' + esc(c.code) + '</span>' +
+        '<span class="tname">' + esc(c.name) + '</span>' +
+        '<span class="avs">' + avatars(c.team) + '</span></span>';
+    });
     if (you.captures) {
       chips.push('<span class="chip hot">' + you.captures + ' captured thought' +
         (you.captures === 1 ? '' : 's') + ' waiting</span>');
@@ -61,6 +80,7 @@
         '<div class="crowtop">' +
           '<span class="ccode">' + esc(c.code) + '</span>' +
           '<span class="cname">' + esc(c.name) + '</span>' +
+          '<span class="cteam">' + avatars(c.team) + '</span>' +
           '<span class="cnum' + (c.overdue ? ' warn' : '') + '">' + c.open + ' open</span>' +
         '</div>' +
         '<div class="cbar"><span style="width:' + pct + '%"></span></div>' +
